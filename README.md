@@ -1,2 +1,2 @@
 # CSRSEF-glasses
-Recording software for the Raspberry Pi
+Recording software featuring multiple sensors for Pragyan's CSRSEF Project. 
