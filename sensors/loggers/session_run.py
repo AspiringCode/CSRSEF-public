@@ -1,0 +1,65 @@
+import os, sys, subprocess, signal
+from Sensors.loggers._utils import new_session_dir, write_session_json, logs_root
+
+def main():
+    session_dir = new_session_dir(prefix="wear")
+    os.makedirs(logs_root(), exist_ok=True)
+
+    log_path = os.path.join(logs_root(), os.path.basename(session_dir) + ".log")
+    log_f = open(log_path, "w", encoding="utf-8")
+
+    meta = {
+        "session_dir": session_dir,
+        "log_path": log_path,
+        "note": "Raw CSVs live in data/raw/sessions/<session>/",
+    }
+    write_session_json(session_dir, meta)
+
+    print("SESSION DIR:", session_dir)
+    print("RUNTIME LOG:", log_path)
+    print("Ctrl+C to stop.")
+
+    py = sys.executable
+    procs = []
+
+    # Adjust addresses if your i2cdetect differs (mpu may be 0x69)
+    procs.append(subprocess.Popen(
+        [py, "-m", "sensors.loggers.log_mpu6050", "--session_dir", session_dir, "--addr", "0x68", "--hz", "50"],
+        stdout=log_f, stderr=log_f
+    ))
+    procs.append(subprocess.Popen(
+        [py, "-m", "sensors.loggers.log_mlx90614", "--session_dir", session_dir, "--addr", "0x5A", "--hz", "10"],
+        stdout=log_f, stderr=log_f
+    ))
+    procs.append(subprocess.Popen(
+        [py, "-m", "sensors.loggers.log_max3010x", "--session_dir", session_dir, "--addr", "0x57", "--poll_hz", "25"],
+        stdout=log_f, stderr=log_f
+    ))
+    procs.append(subprocess.Popen(
+        [py, "-m", "sensors.loggers.log_gsr_ads1115", "--session_dir", session_dir, "--ads_addr", "0x48", "--hz", "10", "--channel", "0"],
+        stdout=log_f, stderr=log_f
+    ))
+
+    try:
+        while True:
+            for p in procs:
+                if p.poll() is not None:
+                    raise RuntimeError(f"Logger exited early with code {p.returncode}")
+            signal.pause()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for p in procs:
+            try: p.terminate()
+            except: pass
+        for p in procs:
+            try: p.wait(timeout=2)
+            except: 
+                try: p.kill()
+                except: pass
+        log_f.close()
+        print("\nStopped.")
+        print("Session:", session_dir)
+
+if __name__ == "__main__":
+    main()
