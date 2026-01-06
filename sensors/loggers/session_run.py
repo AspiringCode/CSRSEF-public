@@ -1,5 +1,5 @@
-import os, sys, subprocess, signal
-from Sensors.loggers._utils import new_session_dir, write_session_json, logs_root
+import os, sys, subprocess, signal, time
+from sensors.loggers._utils import new_session_dir, write_session_json, logs_root
 
 def main():
     session_dir = new_session_dir(prefix="wear")
@@ -45,7 +45,7 @@ def main():
             for p in procs:
                 if p.poll() is not None:
                     raise RuntimeError(f"Logger exited early with code {p.returncode}")
-            signal.pause()
+            time.sleep(0.1)
     except KeyboardInterrupt:
         pass
     finally:
