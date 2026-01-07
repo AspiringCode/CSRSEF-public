@@ -1,4 +1,10 @@
 import os, sys, subprocess, signal, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 from sensors.loggers._utils import new_session_dir, write_session_json, logs_root
 
 def main():
@@ -25,19 +31,19 @@ def main():
     # Adjust addresses if your i2cdetect differs (mpu may be 0x69)
     procs.append(subprocess.Popen(
         [py, "-m", "sensors.loggers.log_mpu6050", "--session_dir", session_dir, "--addr", "0x68", "--hz", "50"],
-        stdout=log_f, stderr=log_f
+        stdout=log_f, stderr=log_f, cwd=str(ROOT)
     ))
     procs.append(subprocess.Popen(
         [py, "-m", "sensors.loggers.log_mlx90614", "--session_dir", session_dir, "--addr", "0x5A", "--hz", "10"],
-        stdout=log_f, stderr=log_f
+        stdout=log_f, stderr=log_f, cwd=str(ROOT)
     ))
     procs.append(subprocess.Popen(
         [py, "-m", "sensors.loggers.log_max3010x", "--session_dir", session_dir, "--addr", "0x57", "--poll_hz", "25"],
-        stdout=log_f, stderr=log_f
+        stdout=log_f, stderr=log_f, cwd=str(ROOT)
     ))
     procs.append(subprocess.Popen(
         [py, "-m", "sensors.loggers.log_gsr_ads1115", "--session_dir", session_dir, "--ads_addr", "0x48", "--hz", "10", "--channel", "0"],
-        stdout=log_f, stderr=log_f
+        stdout=log_f, stderr=log_f, cwd=str(ROOT)
     ))
 
     try:
