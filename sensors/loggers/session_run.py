@@ -1,4 +1,4 @@
-import os, sys, subprocess, signal, time
+import argparse, os, sys, subprocess, signal, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -8,6 +8,14 @@ if str(ROOT) not in sys.path:
 from sensors.loggers._utils import new_session_dir, write_session_json, logs_root
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--enable_mic", action="store_true")
+    ap.add_argument("--mic_device", default=None)
+    ap.add_argument("--mic_samplerate", type=int, default=48000)
+    ap.add_argument("--mic_channels", type=int, default=1)
+    ap.add_argument("--mic_chunk_ms", type=int, default=20)
+    args = ap.parse_args()
+
     session_dir = new_session_dir(prefix="wear")
     os.makedirs(logs_root(), exist_ok=True)
 
@@ -45,6 +53,20 @@ def main():
         [py, "-m", "sensors.loggers.log_gsr_ads1115", "--session_dir", session_dir, "--ads_addr", "0x48", "--hz", "10", "--channel", "0"],
         stdout=log_f, stderr=log_f, cwd=str(ROOT)
     ))
+    if args.enable_mic:
+        mic_cmd = [
+            py, "-m", "sensors.loggers.log_sph0645_i2s",
+            "--session_dir", session_dir,
+            "--samplerate", str(args.mic_samplerate),
+            "--channels", str(args.mic_channels),
+            "--chunk_ms", str(args.mic_chunk_ms),
+        ]
+        if args.mic_device is not None:
+            mic_cmd += ["--device", args.mic_device]
+        procs.append(subprocess.Popen(
+            mic_cmd,
+            stdout=log_f, stderr=log_f, cwd=str(ROOT)
+        ))
 
     try:
         while True:
