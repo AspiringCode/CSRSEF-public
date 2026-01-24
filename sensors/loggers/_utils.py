@@ -1,4 +1,8 @@
-import os, time, json
+import os, time, json, contextlib
+try:
+    import fcntl
+except Exception:
+    fcntl = None
 from datetime import datetime
 
 def unix_ms() -> int:
@@ -24,3 +28,15 @@ def write_session_json(session_dir: str, meta: dict):
     meta_path = os.path.join(session_dir, "session.json")
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
+
+@contextlib.contextmanager
+def i2c_lock(lock_path: str = "/tmp/i2c.lock"):
+    if fcntl is None:
+        yield
+        return
+    with open(lock_path, "a+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)

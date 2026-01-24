@@ -1,7 +1,7 @@
 import argparse, csv, time
 from smbus2 import SMBus
 from sensors.drivers import max3010x
-from sensors.loggers._utils import unix_ms
+from sensors.loggers._utils import unix_ms, i2c_lock
 
 def run(session_dir: str, addr: int, i2c_bus: int, poll_hz: float):
     path = f"{session_dir}/ppg.csv"
@@ -11,7 +11,8 @@ def run(session_dir: str, addr: int, i2c_bus: int, poll_hz: float):
     with SMBus(i2c_bus) as bus, open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["t_unix_ms_read","red_raw_18b","ir_raw_18b"])
-        max3010x.init_raw(bus, addr)
+        with i2c_lock():
+            max3010x.init_raw(bus, addr)
 
         while True:
             now = time.monotonic()
@@ -21,7 +22,8 @@ def run(session_dir: str, addr: int, i2c_bus: int, poll_hz: float):
             next_t += period
 
             t_read = unix_ms()
-            samples = max3010x.read_samples(bus, addr, max_samples=30)
+            with i2c_lock():
+                samples = max3010x.read_samples(bus, addr, max_samples=30)
             for red, ir in samples:
                 w.writerow([t_read, red, ir])
             f.flush()

@@ -1,7 +1,7 @@
 import argparse, csv, time
 from smbus2 import SMBus
 from sensors.drivers import mlx90614
-from sensors.loggers._utils import unix_ms
+from sensors.loggers._utils import unix_ms, i2c_lock
 
 def run(session_dir: str, addr: int, i2c_bus: int, hz: float):
     path = f"{session_dir}/temp.csv"
@@ -20,7 +20,8 @@ def run(session_dir: str, addr: int, i2c_bus: int, hz: float):
             next_t += period
 
             t = unix_ms()
-            amb, obj = mlx90614.read_ambient_object(bus, addr)
+            with i2c_lock():
+                amb, obj = mlx90614.read_ambient_object(bus, addr)
             w.writerow([t, amb, obj])
             f.flush()
 

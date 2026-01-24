@@ -1,13 +1,14 @@
 import argparse, csv, time
 from sensors.drivers import ads1115_gsr
-from sensors.loggers._utils import unix_ms
+from sensors.loggers._utils import unix_ms, i2c_lock
 
 def run(session_dir: str, ads_addr: int, hz: float, channel: int):
     path = f"{session_dir}/gsr.csv"
     period = 1.0 / hz
     next_t = time.monotonic()
 
-    ch = ads1115_gsr.init_channel(addr=ads_addr, channel_index=channel)
+    with i2c_lock():
+        ch = ads1115_gsr.init_channel(addr=ads_addr, channel_index=channel)
 
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -20,7 +21,8 @@ def run(session_dir: str, ads_addr: int, hz: float, channel: int):
             next_t += period
 
             t = unix_ms()
-            raw, volts = ads1115_gsr.read(ch)
+            with i2c_lock():
+                raw, volts = ads1115_gsr.read(ch)
             w.writerow([t, raw, volts])
             f.flush()
 
