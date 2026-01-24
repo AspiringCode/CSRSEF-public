@@ -1,7 +1,7 @@
 import argparse, csv, time
 from smbus2 import SMBus
 from sensors.drivers import mpu6050
-from sensors.loggers._utils import unix_ms
+from sensors.loggers._utils import unix_ms, i2c_lock
 
 def run(session_dir: str, addr: int, i2c_bus: int, hz: float):
     path = f"{session_dir}/imu.csv"
@@ -11,7 +11,8 @@ def run(session_dir: str, addr: int, i2c_bus: int, hz: float):
     with SMBus(i2c_bus) as bus, open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["t_unix_ms","ax_g","ay_g","az_g","gx_dps","gy_dps","gz_dps"])
-        mpu6050.wake(bus, addr)
+        with i2c_lock():
+            mpu6050.wake(bus, addr)
 
         while True:
             now = time.monotonic()
@@ -21,7 +22,8 @@ def run(session_dir: str, addr: int, i2c_bus: int, hz: float):
             next_t += period
 
             t = unix_ms()
-            ax, ay, az, gx, gy, gz = mpu6050.read_imu(bus, addr)
+            with i2c_lock():
+                ax, ay, az, gx, gy, gz = mpu6050.read_imu(bus, addr)
             w.writerow([t, ax, ay, az, gx, gy, gz])
             f.flush()
 
