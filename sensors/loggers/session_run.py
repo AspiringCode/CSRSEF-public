@@ -14,6 +14,10 @@ def main():
     ap.add_argument("--mic_samplerate", type=int, default=48000)
     ap.add_argument("--mic_channels", type=int, default=1)
     ap.add_argument("--mic_chunk_ms", type=int, default=20)
+    ap.add_argument("--enable_camera", action="store_true")
+    ap.add_argument("--cam_width", type=int, default=1280)
+    ap.add_argument("--cam_height", type=int, default=720)
+    ap.add_argument("--cam_fps", type=int, default=30)
     args = ap.parse_args()
 
     session_dir = new_session_dir(prefix="wear")
@@ -65,6 +69,19 @@ def main():
             mic_cmd += ["--device", args.mic_device]
         procs.append(subprocess.Popen(
             mic_cmd,
+            stdout=log_f, stderr=log_f, cwd=str(ROOT)
+        ))
+    if args.enable_camera:
+        cam_cmd = [
+            "libcamera-vid",
+            "-t", "0",
+            "--width", str(args.cam_width),
+            "--height", str(args.cam_height),
+            "--framerate", str(args.cam_fps),
+            "-o", os.path.join(session_dir, "camera.mp4"),
+        ]
+        procs.append(subprocess.Popen(
+            cam_cmd,
             stdout=log_f, stderr=log_f, cwd=str(ROOT)
         ))
 
