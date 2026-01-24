@@ -1,4 +1,4 @@
-import argparse, os, sys, subprocess, signal, time
+import argparse, os, sys, subprocess, signal, time, shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -10,11 +10,13 @@ from sensors.loggers._utils import new_session_dir, write_session_json, logs_roo
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--enable_mic", action="store_true")
+    ap.add_argument("--disable_mic", action="store_true")
     ap.add_argument("--mic_device", default=None)
     ap.add_argument("--mic_samplerate", type=int, default=48000)
     ap.add_argument("--mic_channels", type=int, default=1)
     ap.add_argument("--mic_chunk_ms", type=int, default=20)
     ap.add_argument("--enable_camera", action="store_true")
+    ap.add_argument("--disable_camera", action="store_true")
     ap.add_argument("--cam_width", type=int, default=1280)
     ap.add_argument("--cam_height", type=int, default=720)
     ap.add_argument("--cam_fps", type=int, default=30)
@@ -57,7 +59,10 @@ def main():
         [py, "-m", "sensors.loggers.log_gsr_ads1115", "--session_dir", session_dir, "--ads_addr", "0x48", "--hz", "10", "--channel", "0"],
         stdout=log_f, stderr=log_f, cwd=str(ROOT)
     ))
-    if args.enable_mic:
+    use_mic = args.enable_mic or not args.disable_mic
+    use_camera = args.enable_camera or not args.disable_camera
+
+    if use_mic:
         mic_cmd = [
             py, "-m", "sensors.loggers.log_sph0645_i2s",
             "--session_dir", session_dir,
@@ -71,9 +76,12 @@ def main():
             mic_cmd,
             stdout=log_f, stderr=log_f, cwd=str(ROOT)
         ))
-    if args.enable_camera:
+    if use_camera:
+        cam_bin = shutil.which("libcamera-vid")
+        if cam_bin is None:
+            raise FileNotFoundError("libcamera-vid not found in PATH. Install libcamera-apps or disable camera with --disable_camera.")
         cam_cmd = [
-            "libcamera-vid",
+            cam_bin,
             "-t", "0",
             "--width", str(args.cam_width),
             "--height", str(args.cam_height),
