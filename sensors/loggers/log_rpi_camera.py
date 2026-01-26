@@ -1,9 +1,12 @@
-import argparse, subprocess
+import argparse, shutil, subprocess
 
 def run(session_dir: str, width: int, height: int, fps: int):
     out_path = f"{session_dir}/camera.mp4"
+    cam_bin = shutil.which("rpicam-vid") or shutil.which("libcamera-vid")
+    if cam_bin is None:
+        raise FileNotFoundError("No camera binary found. Install rpicam-apps or libcamera-apps.")
     cmd = [
-        "libcamera-vid",
+        cam_bin,
         "-t", "0",
         "--width", str(width),
         "--height", str(height),
