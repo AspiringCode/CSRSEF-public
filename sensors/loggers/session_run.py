@@ -77,19 +77,14 @@ def main():
             stdout=log_f, stderr=log_f, cwd=str(ROOT)
         ))
     if use_camera:
-        cam_bin = shutil.which("libcamera-vid")
-        if cam_bin is None:
-            raise FileNotFoundError("libcamera-vid not found in PATH. Install libcamera-apps or disable camera with --disable_camera.")
-        cam_cmd = [
-            cam_bin,
-            "-t", "0",
-            "--width", str(args.cam_width),
-            "--height", str(args.cam_height),
-            "--framerate", str(args.cam_fps),
-            "-o", os.path.join(session_dir, "camera.mp4"),
-        ]
         procs.append(subprocess.Popen(
-            cam_cmd,
+            [
+                py, "-m", "sensors.loggers.log_rpi_camera",
+                "--session_dir", session_dir,
+                "--width", str(args.cam_width),
+                "--height", str(args.cam_height),
+                "--fps", str(args.cam_fps),
+            ],
             stdout=log_f, stderr=log_f, cwd=str(ROOT)
         ))
 
