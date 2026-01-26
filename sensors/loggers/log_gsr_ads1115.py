@@ -7,8 +7,20 @@ def run(session_dir: str, ads_addr: int, hz: float, channel: int, retries: int, 
     period = 1.0 / hz
     next_t = time.monotonic()
 
-    with i2c_lock():
-        ch = ads1115_gsr.init_channel(addr=ads_addr, channel_index=channel)
+    ch = None
+    last_err = None
+    for attempt in range(retries + 1):
+        try:
+            with i2c_lock():
+                ch = ads1115_gsr.init_channel(addr=ads_addr, channel_index=channel)
+            last_err = None
+            break
+        except OSError as e:
+            last_err = e
+            if attempt < retries:
+                time.sleep(retry_delay_ms / 1000.0)
+    if last_err is not None:
+        raise last_err
 
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
