@@ -22,7 +22,7 @@ def _r(bus: SMBus, addr: int, reg: int) -> int:
 def _rb(bus: SMBus, addr: int, reg: int, n: int):
     return bus.read_i2c_block_data(addr, reg, n)
 
-def init_raw(bus: SMBus, addr: int):
+def init_raw(bus: SMBus, addr: int, led_current: int = 0x7F):
     _w(bus, addr, MODE_CONFIG, 0x40)  # reset
     time.sleep(0.1)
     _ = _r(bus, addr, INTR_STATUS_1)
@@ -34,8 +34,8 @@ def init_raw(bus: SMBus, addr: int):
     # range=4096nA, sample rate=100Hz, pulse width=411us (18-bit)
     _w(bus, addr, SPO2_CONFIG, (0b01 << 5) | (0b011 << 2) | 0b11)
 
-    _w(bus, addr, LED1_PA, 0x24)
-    _w(bus, addr, LED2_PA, 0x24)
+    _w(bus, addr, LED1_PA, led_current & 0xFF)
+    _w(bus, addr, LED2_PA, led_current & 0xFF)
 
     # Mode SpO2 (RED+IR)
     _w(bus, addr, MODE_CONFIG, 0x03)
