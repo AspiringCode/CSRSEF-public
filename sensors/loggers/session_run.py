@@ -20,6 +20,7 @@ def main():
     ap.add_argument("--cam_width", type=int, default=1280)
     ap.add_argument("--cam_height", type=int, default=720)
     ap.add_argument("--cam_fps", type=int, default=30)
+    ap.add_argument("--cam_duration_s", type=float, default=0.0)
     args = ap.parse_args()
 
     session_dir = new_session_dir(prefix="wear")
@@ -84,6 +85,7 @@ def main():
                 "--width", str(args.cam_width),
                 "--height", str(args.cam_height),
                 "--fps", str(args.cam_fps),
+                "--duration_s", str(args.cam_duration_s),
             ],
             stdout=log_f, stderr=log_f, cwd=str(ROOT)
         ))
@@ -98,10 +100,12 @@ def main():
         pass
     finally:
         for p in procs:
-            try: p.terminate()
-            except: pass
+            try: p.send_signal(signal.SIGINT)
+            except: 
+                try: p.terminate()
+                except: pass
         for p in procs:
-            try: p.wait(timeout=2)
+            try: p.wait(timeout=5)
             except: 
                 try: p.kill()
                 except: pass
