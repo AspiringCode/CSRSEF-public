@@ -53,7 +53,7 @@ def main():
         stdout=log_f, stderr=log_f, cwd=str(ROOT)
     ))
     procs.append(subprocess.Popen(
-        [py, "-m", "sensors.loggers.log_max3010x", "--session_dir", session_dir, "--addr", "0x57", "--poll_hz", "25"],
+        [py, "-m", "sensors.loggers.log_max30100", "--session_dir", session_dir, "--addr", "0x57", "--poll_hz", "25"],
         stdout=log_f, stderr=log_f, cwd=str(ROOT)
     ))
     procs.append(subprocess.Popen(
