@@ -13,6 +13,7 @@ def run(
     init_delay_ms: int,
     led_current: int,
     write_empty_rows: bool,
+    max_empty: int,
 ):
     path = f"{session_dir}/ppg.csv"
     period = 1.0 / poll_hz
@@ -36,6 +37,7 @@ def run(
             raise last_err
         if init_delay_ms > 0:
             time.sleep(init_delay_ms / 1000.0)
+        empty_count = 0
 
         while True:
             now = time.monotonic()
@@ -60,9 +62,30 @@ def run(
             if last_err is not None:
                 print(f"MAX3010x read failed: {last_err}", file=sys.stderr)
                 continue
-            if not samples and write_empty_rows:
-                w.writerow([t_read, "", "", 1])
+            if not samples:
+                empty_count += 1
+                if write_empty_rows:
+                    w.writerow([t_read, "", "", 1])
+                if max_empty > 0 and empty_count >= max_empty:
+                    print(f"MAX3010x empty for {empty_count} polls; reinitializing", file=sys.stderr)
+                    empty_count = 0
+                    last_err = None
+                    for attempt in range(retries + 1):
+                        try:
+                            with i2c_lock():
+                                max3010x.init_raw(bus, addr, led_current=led_current)
+                            last_err = None
+                            break
+                        except OSError as e:
+                            last_err = e
+                            if attempt < retries:
+                                time.sleep(retry_delay_ms / 1000.0)
+                    if last_err is not None:
+                        print(f"MAX3010x reinit failed: {last_err}", file=sys.stderr)
+                    if init_delay_ms > 0:
+                        time.sleep(init_delay_ms / 1000.0)
             else:
+                empty_count = 0
                 for red, ir in samples:
                     w.writerow([t_read, red, ir, 0])
             f.flush()
@@ -78,6 +101,7 @@ def main():
     ap.add_argument("--init_delay_ms", type=int, default=200)
     ap.add_argument("--led_current", type=lambda v: int(v, 0), default=0x7F)
     ap.add_argument("--no_empty_rows", action="store_true")
+    ap.add_argument("--max_empty", type=int, default=200)
     args = ap.parse_args()
     run(
         args.session_dir,
@@ -89,6 +113,7 @@ def main():
         args.init_delay_ms,
         args.led_current,
         not args.no_empty_rows,
+        args.max_empty,
     )
 
 if __name__ == "__main__":
