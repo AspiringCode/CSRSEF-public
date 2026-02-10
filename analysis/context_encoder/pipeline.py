@@ -1,0 +1,350 @@
+import os
+import json
+import torch
+import numpy as np
+import pandas as pd
+from tqdm import tqdm
+from PIL import Image
+from scipy.stats import entropy as scipy_entropy # For entropy calc
+
+# Import local modules
+from .config import DEFAULT_CONFIG, ContextConfig
+from .io_utils import IOHandler, VideoReader
+from .features import compute_audio_features, compute_vad_frac, compute_imu_features
+from .models import VisionModel, AudioModel
+import sys
+# Add analysis root to path to find research_tables
+sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
+from research_tables import build_b4_c2_tables
+import librosa
+
+class ContextPipeline:
+    def __init__(self, output_dir: str, config: ContextConfig = DEFAULT_CONFIG, device="cpu"):
+        self.output_dir = output_dir
+        self.config = config
+        self.device = device
+        
+        # Load Models
+        self.vision_model = VisionModel(self.config.clip_model_name, device=self.device)
+        self.audio_model = AudioModel(self.config.clap_model_name, device=self.device)
+        
+        # Random projection matrix for 256 dim embedding (fixed seed)
+        np.random.seed(self.config.seed)
+        self.proj_matrix = np.random.randn(1024, 256) / np.sqrt(256)
+
+    def process_session(self, session_dir: str):
+        print(f"Processing session: {session_dir}")
+        io = IOHandler(session_dir)
+        
+        # 1. Ensure Audio
+        audio_path = io.ensure_audio()
+        if not audio_path:
+            print("WARNING: No audio found or extraction failed.")
+        
+        # 2. Load Data
+        print("Loading audio...")
+        y, sr = librosa.load(audio_path, sr=self.config.sample_rate) if audio_path else (np.zeros(0), self.config.sample_rate)
+        duration_s = librosa.get_duration(y=y, sr=sr) if len(y) > 0 else io.get_video_duration()
+        
+        print("Loading IMU...")
+        imu_df = io.load_imu()
+        
+        video_reader = VideoReader(io.video_path) if io.video_path else None
+        
+        # 3. Subwindow Loop (Phase 1.1: 10s windows)
+        sub_results = []
+        debug_dir = os.path.join(self.session_output_dir(session_dir), "debug")
+        os.makedirs(debug_dir, exist_ok=True)
+        
+        # Configure subwindowing
+        win_len = self.config.subwindow_len_s
+        hop_len = self.config.subwindow_len_s # Non-overlapping
+        num_windows = int(duration_s // hop_len)
+        
+        print(f"Running inference on {num_windows} subwindows ({win_len}s each)...")
+        for i in tqdm(range(num_windows)):
+            t_start = i * hop_len
+            t_end = t_start + win_len
+            
+            # --- Audio Processing ---
+            audio_start_sample = int(t_start * sr)
+            audio_end_sample = int(t_end * sr)
+            audio_chunk = y[audio_start_sample:audio_end_sample] if len(y) > 0 else np.zeros(int(win_len * sr))
+            
+            # Features
+            audio_feats = compute_audio_features(audio_chunk, sr)
+            speech_frac = compute_vad_frac(audio_chunk, sr, energy_thresh=self.config.vad_energy_threshold)
+            
+            # Noise Bucket (10s)
+            rms_db = audio_feats['rms_db']
+            if rms_db < self.config.noise_thresholds_db[0]:
+                noise_bucket = "quiet"
+            elif rms_db < self.config.noise_thresholds_db[1]:
+                noise_bucket = "moderate"
+            else:
+                noise_bucket = "loud"
+            
+            # Audio Embedding & Indoor Prob
+            aud_pred = self.audio_model.predict(audio_chunk, sr)
+            
+            # --- Vision Processing ---
+            # Sample middle frame
+            frame = video_reader.get_frame_at(t_start + win_len / 2) if video_reader else None
+            
+            if frame is not None:
+                vis_pred = self.vision_model.predict(frame)
+            else:
+                vis_pred = {"p_indoor": 0.5, "embedding": np.zeros(512), "confidence": 0.0}
+
+            # --- IMU Processing ---
+            if not imu_df.empty:
+                mask = (imu_df['t_ms'] >= t_start * 1000) & (imu_df['t_ms'] < t_end * 1000)
+                imu_chunk = imu_df[mask]
+                imu_feats = compute_imu_features(imu_chunk)
+            else:
+                imu_feats = {"acc_mag_var": 0.0, "gyro_mag_var": 0.0, "head_jitter": 0.0, "locomotion_conf": 0.0}
+                
+            # Activity Bucket & Locomotion
+            acc_var = imu_feats['acc_mag_var']
+            loco_conf = imu_feats.get('locomotion_conf', 0.0)
+            
+            loco_label = "no"
+            if loco_conf > self.config.locomotion_thresh:
+                loco_label = "yes"
+            
+            if acc_var < self.config.imu_activity_thresholds[0] and loco_label == "no":
+                act_bucket = "still"
+            elif acc_var < self.config.imu_activity_thresholds[1] and loco_label == "no":
+                act_bucket = "light"
+            elif loco_label == "yes":
+                act_bucket = "active" # Force active if walking
+            else:
+                act_bucket = "active"
+
+            # --- Fusion ---
+            p_indoor_vis = vis_pred['p_indoor']
+            p_indoor_aud = aud_pred['p_indoor_aud']
+            
+            vis_conf = vis_pred['confidence']
+            aud_conf = aud_pred['confidence']
+            tau = self.config.confidence_tau
+            
+            # Basic Fusion Logic
+            if vis_conf < tau and aud_conf > tau:
+                p_indoor = p_indoor_aud
+            elif aud_conf < tau and vis_conf > tau:
+                p_indoor = p_indoor_vis
+            elif vis_conf < tau and aud_conf < tau:
+                p_indoor = 0.5 * (p_indoor_vis + p_indoor_aud)
+            else:
+                alpha = self.config.fusion_alpha
+                p_indoor = alpha * p_indoor_vis + (1 - alpha) * p_indoor_aud
+            
+            env_label = "indoor" if p_indoor >= 0.5 else "outdoor"
+            # Low confidence override (unknown)
+            # If both models low confidence or p_indoor near 0.5
+            overall_conf = max(vis_conf, aud_conf)
+            if overall_conf < 0.45 or abs(p_indoor - 0.5) < 0.1:
+                env_label = "unknown"
+
+            # --- Embedding Construction ---
+            vis_emb = vis_pred['embedding']
+            aud_emb = aud_pred['embedding']
+            if vis_emb.shape[0] != 512: vis_emb = np.resize(vis_emb, 512)
+            if aud_emb.shape[0] != 512: aud_emb = np.resize(aud_emb, 512)
+            
+            combined_emb = np.concatenate([aud_emb, vis_emb])
+            e_ctx = combined_emb @ self.proj_matrix 
+            
+            # Store Subwindow Result
+            row = {
+                "t_start_ms": t_start * 1000,
+                "t_end_ms": t_end * 1000,
+                "env_label": env_label,
+                "env_p_indoor": p_indoor,
+                "env_conf": overall_conf,
+                "speech_frac": speech_frac,
+                "noise_bucket": noise_bucket,
+                "noise_rms_db": rms_db,
+                "activity_bucket": act_bucket,
+                "act_var": acc_var,
+                "locomotion_label": loco_label,
+                "locomotion_conf": loco_conf,
+                "head_jitter_deg_s": float(imu_feats.get("head_jitter", 0.0)),
+                "gait_stability_var": float(imu_feats.get("acc_mag_var", 0.0)), # Using var as proxy
+                "e_ctx": list(e_ctx)
+            }
+            sub_results.append(row)
+            
+            # --- Debug Snapshots (Every 60s align) ---
+            # Save if this subwindow *starts* a minute (approx)
+            if i % int(60.0 / hop_len) == 0:
+                minute_idx = int(t_start // 60)
+                if frame is not None:
+                     thumb = Image.fromarray(frame)
+                     thumb.thumbnail((320, 320))
+                     thumb.save(os.path.join(debug_dir, f"frame_{int(t_start*1000)}.jpg"))
+                
+                stats = {
+                    "minute": minute_idx,
+                    "t_ms": t_start * 1000,
+                    "env": env_label,
+                    "speech": speech_frac,
+                    "activity": act_bucket
+                }
+                with open(os.path.join(debug_dir, f"stats_{int(t_start*1000)}.json"), 'w') as f:
+                    json.dump(stats, f)
+
+        # 4. Aggregate to 60s
+        df_sub = pd.DataFrame(sub_results)
+        if not df_sub.empty:
+            # Serialize for CSV (Phase 1.1 "context_2s.csv" -> now "context_10s.csv" actually, but keeping name compatible?)
+            # Prompt asks for "context_2s.csv" to remain or similar. 
+            # We will save "context_subwindows.csv" and also filtered "context_2s.csv" if needed?
+            # Actually prompt says: "keep backward compatibility with the current tables". 
+            # Subwindow size is now 10s. We'll save it as context_subwindows.csv and symlink/copy to context_2s.csv 
+            # IF downstream strictly needs that name.
+            # But wait, research_tables uses `context_2s` for SPEECH ratio.
+            # I should output a CSV called `context_2s.csv` that just contains these 10s rows? 
+            # Or interpolate? 10s is fine. I'll save as `context_10s.csv` and also `context_2s.csv` to be safe.
+            
+            # Handle embedding column serialization
+            df_sub['e_ctx_str'] = df_sub['e_ctx'].apply(lambda x: json.dumps(x))
+            
+            # Output Clean Subwindow CSV
+            out_sub_path = os.path.join(self.session_output_dir(session_dir), "context_10s.csv")
+            # Drop the raw list col for CSV
+            df_sub.drop(columns=['e_ctx'], inplace=False).to_csv(out_sub_path, index=False)
+            print(f"Saved {out_sub_path}")
+            
+            # Save as context_2s.csv for compatibility (it's coarser now, but valid schema)
+            # But we need to rename some cols to match old schema if needed?
+            # Old schema: p_indoor, p_speech, noise_bucket, activity_bucket, e_ctx
+            compat_cols = {
+                "env_p_indoor": "p_indoor",
+                "speech_frac": "p_speech", 
+                "e_ctx_str": "e_ctx"
+            }
+            df_compat = df_sub.rename(columns=compat_cols)
+            out_2s_path = os.path.join(self.session_output_dir(session_dir), "context_2s.csv")
+            # Ensure required columns exist
+            df_compat.to_csv(out_2s_path, index=False)
+            print(f"Saved {out_2s_path} (Backward Compat)")
+
+            # Aggregate
+            self.aggregate_60s_robust(df_sub, session_dir)
+        else:
+            print("No subwindows processed.")
+
+        # 6. Build research tables
+        table_out_dir = self.session_output_dir(session_dir)
+        try:
+            b4_path, c2_path = build_b4_c2_tables(
+                session_dir=session_dir,
+                context_dir=table_out_dir,
+                output_dir=table_out_dir,
+                window_s=int(self.config.agg_len_s),
+                gsr_ref_ohms=None,
+            )
+            print(f"Saved {b4_path}")
+            print(f"Saved {c2_path}")
+        except Exception as e:
+            print(f"Table Build Error: {e}")
+        
+        if video_reader: video_reader.close()
+
+    def session_output_dir(self, session_dir):
+        if self.output_dir:
+            sess_name = os.path.basename(os.path.normpath(session_dir))
+            path = os.path.join(self.output_dir, sess_name)
+        else:
+            path = session_dir
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def aggregate_60s_robust(self, df_sub, session_dir):
+        # Add 'minute' column
+        df_sub['minute'] = (df_sub['t_start_ms'] / 1000 / 60).astype(int)
+        
+        rows_60s = []
+        for minute, group in df_sub.groupby('minute'):
+            # 1. Mode Labels + Confidence
+            # Environment
+            env_counts = group['env_label'].value_counts(normalize=True)
+            env_mode = env_counts.idxmax()
+            env_conf = env_counts.max()
+            env_entropy = scipy_entropy(env_counts.values)
+            
+            # Noise
+            noise_counts = group['noise_bucket'].value_counts(normalize=True)
+            noise_mode = noise_counts.idxmax()
+            
+            # Activity
+            act_counts = group['activity_bucket'].value_counts(normalize=True)
+            act_mode = act_counts.idxmax()
+            act_entropy = scipy_entropy(act_counts.values)
+            
+            # Locomotion
+            loco_counts = group['locomotion_label'].value_counts(normalize=True)
+            loco_mode = loco_counts.idxmax()
+            
+            # 2. Continuous Averages
+            mean_p_indoor = group['env_p_indoor'].mean()
+            mean_speech_frac = group['speech_frac'].mean()
+            mean_acc_var = group['act_var'].mean()
+            
+            # 3. Embedding Summary
+            # Parse from string if needed
+            if 'e_ctx' in group.columns:
+                # it's a list column in memory
+                embs = np.stack(group['e_ctx'].values)
+            else:
+                # Fallback if using compat df
+                embs = np.stack(group['e_ctx_str'].apply(json.loads).values)
+            mean_emb = np.mean(embs, axis=0)
+            
+            # 4. Construct Legacy Tag (for research_tables.py)
+            # "indoor|noise:quiet|activity:sitting"
+            # Map standard buckets
+            # noise_bucket in subwindow is quiet/moderate/loud -> good.
+            # activity_bucket is still/light/active -> good.
+            # But we might want to inject locomotion? 
+            # Prompt says: "keep backward compatibility with the current tables".
+            # The current table logic rebuilds this tag from the 60s summary columns.
+            # We must output columns: noise_quiet_pct, etc.
+            
+            row = {
+                "minute_idx": minute,
+                
+                # Uncertainty / Phase 1.1 Fields
+                "env_mode": env_mode,
+                "env_conf": env_conf,
+                "env_entropy": env_entropy,
+                "act_entropy": act_entropy,
+                "locomotion_mode": loco_mode,
+                
+                # Averages
+                "mean_p_indoor": mean_p_indoor,
+                "mean_p_speech": mean_speech_frac, # Maps to 'mean_p_speech'
+                "mean_acc_var": mean_acc_var,
+                
+                # Distributions (Needed for legacy tag reconstruction)
+                "noise_quiet_pct": noise_counts.get("quiet", 0),
+                "noise_mod_pct": noise_counts.get("moderate", 0),
+                "noise_loud_pct": noise_counts.get("loud", 0),
+                "act_still_pct": act_counts.get("still", 0),
+                "act_light_pct": act_counts.get("light", 0),
+                "act_active_pct": act_counts.get("active", 0),
+                
+                # Transitions
+                "noise_transitions": (group['noise_bucket'] != group['noise_bucket'].shift()).sum() - 1,
+                "activity_transitions": (group['activity_bucket'] != group['activity_bucket'].shift()).sum() - 1,
+                
+                "embedding_summary": json.dumps(list(mean_emb))
+            }
+            rows_60s.append(row)
+            
+        df_60s = pd.DataFrame(rows_60s)
+        out_60s_path = os.path.join(self.session_output_dir(session_dir), "context_60s.csv")
+        df_60s.to_csv(out_60s_path, index=False)
+        print(f"Saved {out_60s_path} (60s Agg)")

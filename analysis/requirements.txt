@@ -1,0 +1,11 @@
+torch
+transformers
+pillow
+pandas
+numpy
+scipy
+librosa
+tqdm
+opencv-python
+open_clip_torch
+ffmpeg-python
