@@ -14,6 +14,8 @@ class IOHandler:
         self.video_path = self._find_file("video.mp4", ["*.mp4", "*.avi"])
         self.audio_path = self._find_file("audio.wav", ["*.wav"])
         self.imu_path = self._find_file("imu.csv", ["*imu*.csv"])
+        self.physio_path = self._find_file("physio.csv", ["*physio*.csv", "max30102.csv"])
+        self.eye_path = self._find_file("eye.csv", ["*eye*.csv", "blink.csv"])
         
         # Output paths
         self.extracted_audio_path = os.path.join(session_dir, "extracted_audio.wav")
@@ -75,6 +77,29 @@ class IOHandler:
             return df
         except Exception as e:
             print(f"Error loading IMU: {e}")
+            return pd.DataFrame()
+
+    def load_physio(self) -> pd.DataFrame:
+        """Loads HR, SpO2, GSR, Temp data."""
+        if not self.physio_path:
+            return pd.DataFrame()
+        try:
+            df = pd.read_csv(self.physio_path)
+            # Normalize column names if possible, but keep flexible
+            return df
+        except Exception as e:
+            print(f"Error loading Physio: {e}")
+            return pd.DataFrame()
+
+    def load_eye(self) -> pd.DataFrame:
+        """Loads Eye tracking data (Blink Rate)."""
+        if not self.eye_path:
+            return pd.DataFrame()
+        try:
+            df = pd.read_csv(self.eye_path)
+            return df
+        except Exception as e:
+            print(f"Error loading Eye data: {e}")
             return pd.DataFrame()
 
     def get_video_duration(self) -> float:

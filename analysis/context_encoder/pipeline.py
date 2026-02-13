@@ -49,6 +49,10 @@ class ContextPipeline:
         print("Loading IMU...")
         imu_df = io.load_imu()
         
+        print("Loading Physio & Eye...")
+        physio_df = io.load_physio()
+        eye_df = io.load_eye()
+        
         video_reader = VideoReader(io.video_path) if io.video_path else None
         
         # 3. Subwindow Loop (Phase 1.1: 10s windows)
@@ -103,6 +107,25 @@ class ContextPipeline:
                 imu_feats = compute_imu_features(imu_chunk)
             else:
                 imu_feats = {"acc_mag_var": 0.0, "gyro_mag_var": 0.0, "head_jitter": 0.0, "locomotion_conf": 0.0}
+            
+            # --- Physio & Eye Processing ---
+            physio_feats = {}
+            if not physio_df.empty:
+                # Assuming cols: t_ms, hr, gsr, temp...
+                mask_p = (physio_df['t_ms'] >= t_start * 1000) & (physio_df['t_ms'] < t_end * 1000)
+                p_chunk = physio_df[mask_p]
+                if not p_chunk.empty:
+                    physio_feats['hr_mean'] = p_chunk['hr_bpm'].mean() if 'hr_bpm' in p_chunk else 0.0
+                    physio_feats['gsr_mean'] = p_chunk['gsr_kohm'].mean() if 'gsr_kohm' in p_chunk else 0.0
+                    physio_feats['temp_mean'] = p_chunk['temp_c'].mean() if 'temp_c' in p_chunk else 0.0
+            
+            eye_feats = {}
+            if not eye_df.empty:
+                # Assuming cols: t_ms, blink_rate...
+                mask_e = (eye_df['t_ms'] >= t_start * 1000) & (eye_df['t_ms'] < t_end * 1000)
+                e_chunk = eye_df[mask_e]
+                if not e_chunk.empty:
+                     eye_feats['blink_rate'] = e_chunk['blink_rate'].mean() if 'blink_rate' in e_chunk else 0.0
                 
             # Activity Bucket & Locomotion
             acc_var = imu_feats['acc_mag_var']
@@ -172,6 +195,10 @@ class ContextPipeline:
                 "locomotion_conf": loco_conf,
                 "head_jitter_deg_s": float(imu_feats.get("head_jitter", 0.0)),
                 "gait_stability_var": float(imu_feats.get("acc_mag_var", 0.0)), # Using var as proxy
+                "hr_mean": float(physio_feats.get("hr_mean", 0.0)),
+                "gsr_mean": float(physio_feats.get("gsr_mean", 0.0)),
+                "temp_mean": float(physio_feats.get("temp_mean", 0.0)),
+                "blink_rate": float(eye_feats.get("blink_rate", 0.0)),
                 "e_ctx": list(e_ctx)
             }
             sub_results.append(row)
@@ -293,6 +320,11 @@ class ContextPipeline:
             mean_speech_frac = group['speech_frac'].mean()
             mean_acc_var = group['act_var'].mean()
             
+            # Physio Averages
+            mean_hr = group['hr_mean'].mean()
+            mean_gsr = group['gsr_mean'].mean()
+            mean_blink = group['blink_rate'].mean()
+            
             # 3. Embedding Summary
             # Parse from string if needed
             if 'e_ctx' in group.columns:
@@ -327,6 +359,9 @@ class ContextPipeline:
                 "mean_p_indoor": mean_p_indoor,
                 "mean_p_speech": mean_speech_frac, # Maps to 'mean_p_speech'
                 "mean_acc_var": mean_acc_var,
+                "mean_hr": mean_hr,
+                "mean_gsr": mean_gsr,
+                "mean_blink_rate": mean_blink,
                 
                 # Distributions (Needed for legacy tag reconstruction)
                 "noise_quiet_pct": noise_counts.get("quiet", 0),
