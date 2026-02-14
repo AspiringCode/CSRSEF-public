@@ -28,8 +28,8 @@ def init_raw(bus: SMBus, addr: int, led_current: int = 0x7F):
     _ = _r(bus, addr, INTR_STATUS_1)
     _ = _r(bus, addr, INTR_STATUS_2)
 
-    # FIFO avg=4, rollover=1, almost full=15
-    _w(bus, addr, FIFO_CONFIG, 0b01000000 | 0b00001111)
+    # FIFO avg=4 (bits 7:5), rollover=1 (bit 4), almost full=15 (bits 3:0)
+    _w(bus, addr, FIFO_CONFIG, 0x5F)
 
     # range=4096nA, sample rate=100Hz, pulse width=411us (18-bit)
     _w(bus, addr, SPO2_CONFIG, (0b01 << 5) | (0b011 << 2) | 0b11)
@@ -45,12 +45,19 @@ def init_raw(bus: SMBus, addr: int, led_current: int = 0x7F):
     _w(bus, addr, FIFO_RD_PTR, 0x00)
 
 def _available(bus: SMBus, addr: int) -> int:
-    wr = _r(bus, addr, FIFO_WR_PTR)
-    rd = _r(bus, addr, FIFO_RD_PTR)
+    # FIFO pointers are 5-bit counters (0..31).
+    wr = _r(bus, addr, FIFO_WR_PTR) & 0x1F
+    rd = _r(bus, addr, FIFO_RD_PTR) & 0x1F
     return (wr - rd) & 0x1F
 
 def read_samples(bus: SMBus, addr: int, max_samples: int = 30):
-    n = min(_available(bus, addr), max_samples)
+    available = _available(bus, addr)
+    if available == 0:
+        return []
+    # 31 repeatedly often indicates a pointer/desync edge case. Clamp safely.
+    if available >= 31:
+        available = 16
+    n = min(available, max_samples)
     out = []
     for _ in range(n):
         d = _rb(bus, addr, FIFO_DATA, 6)
