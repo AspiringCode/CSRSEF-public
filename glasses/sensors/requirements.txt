@@ -1,0 +1,5 @@
+smbus2
+adafruit-blinka
+adafruit-circuitpython-ads1x15
+numpy
+sounddevice
