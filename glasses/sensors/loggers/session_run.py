@@ -31,13 +31,23 @@ LOGGER_MODULES = {
     "light_cues": "sensors.loggers.log_light_cues_ws281x",
 }
 
-def _spawn_module(py: str, module_name: str, module_args: List[str], log_f):
-    return subprocess.Popen(
-        [py, "-m", module_name, *module_args],
+def _spawn_module(
+    py: str,
+    logger_name: str,
+    module_name: str,
+    module_args: List[str],
+    log_f,
+):
+    cmd = [py, "-m", module_name, *module_args]
+    print(f"[start] {logger_name}: {' '.join(cmd)}", file=log_f, flush=True)
+    p = subprocess.Popen(
+        cmd,
         stdout=log_f,
         stderr=log_f,
         cwd=str(ROOT),
     )
+    print(f"[pid] {logger_name}: {p.pid}", file=log_f, flush=True)
+    return {"name": logger_name, "module": module_name, "cmd": cmd, "proc": p}
 
 def main():
     ap = argparse.ArgumentParser()
@@ -99,6 +109,7 @@ def main():
     procs.append(
         _spawn_module(
             py,
+            "mpu6050",
             LOGGER_MODULES["mpu6050"],
             ["--session_dir", session_dir, "--addr", "0x68", "--hz", "50"],
             log_f,
@@ -107,6 +118,7 @@ def main():
     procs.append(
         _spawn_module(
             py,
+            "mlx90614",
             LOGGER_MODULES["mlx90614"],
             ["--session_dir", session_dir, "--addr", "0x5A", "--hz", "10"],
             log_f,
@@ -115,6 +127,7 @@ def main():
     procs.append(
         _spawn_module(
             py,
+            "max3010x",
             LOGGER_MODULES["max3010x"],
             ["--session_dir", session_dir, "--addr", "0x57", "--poll_hz", "25"],
             log_f,
@@ -123,6 +136,7 @@ def main():
     procs.append(
         _spawn_module(
             py,
+            "gsr_ads1115",
             LOGGER_MODULES["gsr_ads1115"],
             ["--session_dir", session_dir, "--ads_addr", "0x48", "--hz", "10", "--channel", "0"],
             log_f,
@@ -141,11 +155,12 @@ def main():
         ]
         if args.mic_device is not None:
             mic_cmd += ["--device", args.mic_device]
-        procs.append(_spawn_module(py, LOGGER_MODULES["mic"], mic_cmd, log_f))
+        procs.append(_spawn_module(py, "mic", LOGGER_MODULES["mic"], mic_cmd, log_f))
     if use_camera:
         procs.append(
             _spawn_module(
                 py,
+                "camera",
                 LOGGER_MODULES["camera"],
                 [
                     "--session_dir", session_dir,
@@ -161,6 +176,7 @@ def main():
         procs.append(
             _spawn_module(
                 py,
+                "light_cues",
                 LOGGER_MODULES["light_cues"],
                 [
                     "--session_dir", session_dir,
@@ -184,19 +200,27 @@ def main():
 
     try:
         while True:
-            for p in procs:
-                if p.poll() is not None:
-                    raise RuntimeError(f"Logger exited early with code {p.returncode}")
+            for entry in procs:
+                p = entry["proc"]
+                rc = p.poll()
+                if rc is not None:
+                    raise RuntimeError(
+                        "Logger exited early: "
+                        f"name={entry['name']} module={entry['module']} pid={p.pid} rc={rc}. "
+                        f"See runtime log: {log_path}"
+                    )
             time.sleep(0.1)
     except KeyboardInterrupt:
         pass
     finally:
-        for p in procs:
+        for entry in procs:
+            p = entry["proc"]
             try: p.send_signal(signal.SIGINT)
             except: 
                 try: p.terminate()
                 except: pass
-        for p in procs:
+        for entry in procs:
+            p = entry["proc"]
             try: p.wait(timeout=5)
             except: 
                 try: p.kill()
