@@ -2,6 +2,59 @@ import numpy as np
 import scipy.stats
 import librosa
 
+
+def compute_quality_flags(
+    audio_chunk: np.ndarray = None,
+    frame: np.ndarray = None,
+    imu_chunk=None,
+    physio_chunk=None,
+    context_entropy: float = 0.0,
+) -> dict:
+    """
+    Gap 1: Quality Gating.
+    Returns boolean flags for each quality issue detected.
+    Windows with flags should be excluded from baseline estimation
+    and should reduce model confidence.
+    """
+    flags = {
+        "audio_clipped": False,
+        "camera_blocked": False,
+        "imu_dropout": False,
+        "low_confidence": False,
+        "physio_artifact": False,
+    }
+
+    # Audio: >5% of samples at max amplitude (clipping)
+    if audio_chunk is not None and len(audio_chunk) > 0:
+        max_abs = np.max(np.abs(audio_chunk))
+        if max_abs > 0:
+            clip_frac = np.mean(np.abs(audio_chunk) > 0.99 * max_abs)
+            flags["audio_clipped"] = clip_frac > 0.05
+
+    # Camera: mean pixel < 10 (blocked/covered lens) or > 245 (whiteout)
+    if frame is not None:
+        mean_pix = np.mean(frame)
+        flags["camera_blocked"] = mean_pix < 10.0 or mean_pix > 245.0
+
+    # IMU: check for timestamp gaps > 500ms (dropout)
+    if imu_chunk is not None and hasattr(imu_chunk, 'empty') and not imu_chunk.empty:
+        if 't_ms' in imu_chunk.columns and len(imu_chunk) > 1:
+            diffs = np.diff(imu_chunk['t_ms'].values)
+            flags["imu_dropout"] = bool(np.any(diffs > 500))
+
+    # Context entropy too high -> uncertain classification
+    flags["low_confidence"] = context_entropy > 1.0
+
+    # Physio: HR spike > 40bpm in 2s (likely motion artifact, not real)
+    if physio_chunk is not None and hasattr(physio_chunk, 'empty') and not physio_chunk.empty:
+        if 'hr_bpm' in physio_chunk.columns and len(physio_chunk) > 2:
+            hr = physio_chunk['hr_bpm'].dropna().values
+            if len(hr) > 2:
+                hr_diffs = np.abs(np.diff(hr))
+                flags["physio_artifact"] = bool(np.any(hr_diffs > 40))
+
+    return flags
+
 def compute_audio_features(audio_chunk: np.ndarray, sr: int) -> dict:
     """Computes RMS, Spectral Entropy, Spectral Flatness."""
     

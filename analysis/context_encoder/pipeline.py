@@ -10,7 +10,7 @@ from scipy.stats import entropy as scipy_entropy # For entropy calc
 # Import local modules
 from .config import DEFAULT_CONFIG, ContextConfig
 from .io_utils import IOHandler, VideoReader
-from .features import compute_audio_features, compute_vad_frac, compute_imu_features
+from .features import compute_audio_features, compute_vad_frac, compute_imu_features, compute_quality_flags
 from .models import VisionModel, AudioModel
 import sys
 # Add analysis root to path to find research_tables
@@ -127,6 +127,24 @@ class ContextPipeline:
                 if not e_chunk.empty:
                      eye_feats['blink_rate'] = e_chunk['blink_rate'].mean() if 'blink_rate' in e_chunk else 0.0
                 
+            # --- Quality Gating (Gap 1) ---
+            q_flags = compute_quality_flags(
+                audio_chunk=audio_chunk,
+                frame=frame,
+                imu_chunk=imu_chunk if not imu_df.empty else None,
+                physio_chunk=None,
+                context_entropy=0.0,
+            )
+
+            # --- Social Context (Gap 2) ---
+            spectral_flat = audio_feats.get('spectral_flatness', 0.5)
+            if speech_frac > 0.35 and spectral_flat < 0.3:
+                social_label = "with_others"
+            elif speech_frac < 0.05:
+                social_label = "alone"
+            else:
+                social_label = "unknown"
+
             # Activity Bucket & Locomotion
             acc_var = imu_feats['acc_mag_var']
             loco_conf = imu_feats.get('locomotion_conf', 0.0)
@@ -199,6 +217,13 @@ class ContextPipeline:
                 "gsr_mean": float(physio_feats.get("gsr_mean", 0.0)),
                 "temp_mean": float(physio_feats.get("temp_mean", 0.0)),
                 "blink_rate": float(eye_feats.get("blink_rate", 0.0)),
+                "spectral_flatness": float(audio_feats.get("spectral_flatness", 0.5)),
+                "spectral_entropy": float(audio_feats.get("spectral_entropy", 0.0)),
+                "social_label": social_label,
+                "quality_audio_clipped": q_flags["audio_clipped"],
+                "quality_camera_blocked": q_flags["camera_blocked"],
+                "quality_imu_dropout": q_flags["imu_dropout"],
+                "quality_physio_artifact": q_flags["physio_artifact"],
                 "e_ctx": list(e_ctx)
             }
             sub_results.append(row)
@@ -277,7 +302,28 @@ class ContextPipeline:
             print(f"Saved {c2_path}")
         except Exception as e:
             print(f"Table Build Error: {e}")
-        
+
+        # 7. Event-Locked Feature Extraction (Gap 3)
+        try:
+            from analysis.event_detector import process_cues
+            # Load raw sensor files for event analysis
+            ppg_path = os.path.join(session_dir, "ppg.csv")
+            gsr_path = os.path.join(session_dir, "gsr.csv")
+            ppg_raw = pd.read_csv(ppg_path) if os.path.exists(ppg_path) else None
+            gsr_raw = pd.read_csv(gsr_path) if os.path.exists(gsr_path) else None
+
+            evt_path = process_cues(
+                session_dir=session_dir,
+                output_dir=table_out_dir,
+                ppg_df=ppg_raw,
+                gsr_df=gsr_raw,
+                imu_df=imu_df if not imu_df.empty else None,
+            )
+            if evt_path:
+                print(f"Saved {evt_path}")
+        except Exception as e:
+            print(f"Event Detection Error: {e}")
+
         if video_reader: video_reader.close()
 
     def session_output_dir(self, session_dir):
@@ -314,6 +360,11 @@ class ContextPipeline:
             # Locomotion
             loco_counts = group['locomotion_label'].value_counts(normalize=True)
             loco_mode = loco_counts.idxmax()
+
+            # Social (Gap 2)
+            social_counts = group['social_label'].value_counts(normalize=True) if 'social_label' in group.columns else pd.Series({'unknown': 1.0})
+            social_mode = social_counts.idxmax()
+            social_conf = social_counts.max()
             
             # 2. Continuous Averages
             mean_p_indoor = group['env_p_indoor'].mean()
@@ -354,6 +405,8 @@ class ContextPipeline:
                 "env_entropy": env_entropy,
                 "act_entropy": act_entropy,
                 "locomotion_mode": loco_mode,
+                "social_mode": social_mode,
+                "social_conf": social_conf,
                 
                 # Averages
                 "mean_p_indoor": mean_p_indoor,
