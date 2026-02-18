@@ -28,6 +28,7 @@ LOGGER_MODULES = {
     "gsr_ads1115": "sensors.loggers.log_gsr_ads1115",
     "mic": "sensors.loggers.log_sph0645_i2s",
     "camera": "sensors.loggers.log_rpi_camera",
+    "light_cues": "sensors.loggers.log_light_cues_ws281x",
 }
 
 def _spawn_module(py: str, module_name: str, module_args: List[str], log_f):
@@ -52,6 +53,21 @@ def main():
     ap.add_argument("--cam_height", type=int, default=720)
     ap.add_argument("--cam_fps", type=int, default=30)
     ap.add_argument("--cam_duration_s", type=float, default=0.0)
+    ap.add_argument("--enable_light_cues", action="store_true")
+    ap.add_argument("--disable_light_cues", action="store_true")
+    ap.add_argument("--light_led_count", type=int, default=30)
+    ap.add_argument("--light_led_pin", type=int, default=10)
+    ap.add_argument("--light_brightness", type=int, default=80)
+    ap.add_argument("--light_channel", type=int, default=0)
+    ap.add_argument("--light_cue_min", type=int, default=6)
+    ap.add_argument("--light_cue_max", type=int, default=10)
+    ap.add_argument("--light_min_interval_s", type=float, default=30.0)
+    ap.add_argument("--light_max_interval_s", type=float, default=120.0)
+    ap.add_argument("--light_on_ms", type=int, default=1000)
+    ap.add_argument("--light_r", type=int, default=255)
+    ap.add_argument("--light_g", type=int, default=0)
+    ap.add_argument("--light_b", type=int, default=0)
+    ap.add_argument("--light_seed", type=int, default=-1)
     args = ap.parse_args()
 
     try:
@@ -114,6 +130,7 @@ def main():
     )
     use_mic = args.enable_mic or not args.disable_mic
     use_camera = args.enable_camera or not args.disable_camera
+    use_light_cues = args.enable_light_cues or not args.disable_light_cues
 
     if use_mic:
         mic_cmd = [
@@ -136,6 +153,30 @@ def main():
                     "--height", str(args.cam_height),
                     "--fps", str(args.cam_fps),
                     "--duration_s", str(args.cam_duration_s),
+                ],
+                log_f,
+            )
+        )
+    if use_light_cues:
+        procs.append(
+            _spawn_module(
+                py,
+                LOGGER_MODULES["light_cues"],
+                [
+                    "--session_dir", session_dir,
+                    "--led_count", str(args.light_led_count),
+                    "--led_pin", str(args.light_led_pin),
+                    "--brightness", str(args.light_brightness),
+                    "--channel", str(args.light_channel),
+                    "--cue_min", str(args.light_cue_min),
+                    "--cue_max", str(args.light_cue_max),
+                    "--min_interval_s", str(args.light_min_interval_s),
+                    "--max_interval_s", str(args.light_max_interval_s),
+                    "--on_ms", str(args.light_on_ms),
+                    "--r", str(args.light_r),
+                    "--g", str(args.light_g),
+                    "--b", str(args.light_b),
+                    "--seed", str(args.light_seed),
                 ],
                 log_f,
             )

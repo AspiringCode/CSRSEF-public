@@ -3,3 +3,4 @@ adafruit-blinka
 adafruit-circuitpython-ads1x15
 numpy
 sounddevice
+rpi_ws281x
