@@ -51,6 +51,8 @@ def _spawn_module(
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--enable_gsr", action="store_true")
+    ap.add_argument("--disable_gsr", action="store_true")
     ap.add_argument("--enable_mic", action="store_true")
     ap.add_argument("--disable_mic", action="store_true")
     ap.add_argument("--mic_device", default=None)
@@ -133,15 +135,17 @@ def main():
             log_f,
         )
     )
-    procs.append(
-        _spawn_module(
-            py,
-            "gsr_ads1115",
-            LOGGER_MODULES["gsr_ads1115"],
-            ["--session_dir", session_dir, "--ads_addr", "0x48", "--hz", "10", "--channel", "0"],
-            log_f,
+    use_gsr = args.enable_gsr or not args.disable_gsr
+    if use_gsr:
+        procs.append(
+            _spawn_module(
+                py,
+                "gsr_ads1115",
+                LOGGER_MODULES["gsr_ads1115"],
+                ["--session_dir", session_dir, "--ads_addr", "0x48", "--hz", "10", "--channel", "0"],
+                log_f,
+            )
         )
-    )
     use_mic = args.enable_mic or not args.disable_mic
     use_camera = args.enable_camera or not args.disable_camera
     use_light_cues = args.enable_light_cues or not args.disable_light_cues
