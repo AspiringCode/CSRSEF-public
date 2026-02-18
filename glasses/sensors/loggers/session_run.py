@@ -198,6 +198,7 @@ def main():
             )
         )
 
+    early_error = None
     try:
         while True:
             for entry in procs:
@@ -212,6 +213,9 @@ def main():
             time.sleep(0.1)
     except KeyboardInterrupt:
         pass
+    except RuntimeError as e:
+        early_error = e
+        raise
     finally:
         for entry in procs:
             p = entry["proc"]
@@ -226,7 +230,10 @@ def main():
                 try: p.kill()
                 except: pass
         log_f.close()
-        print("\nStopped.")
+        if early_error is None:
+            print("\nStopped.")
+        else:
+            print("\nAborted due to logger failure.")
         print("Session:", session_dir)
 
 if __name__ == "__main__":
