@@ -51,6 +51,8 @@ def _spawn_module(
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--enable_mlx90614", action="store_true")
+    ap.add_argument("--disable_mlx90614", action="store_true")
     ap.add_argument("--enable_gsr", action="store_true")
     ap.add_argument("--disable_gsr", action="store_true")
     ap.add_argument("--enable_mic", action="store_true")
@@ -117,15 +119,17 @@ def main():
             log_f,
         )
     )
-    procs.append(
-        _spawn_module(
-            py,
-            "mlx90614",
-            LOGGER_MODULES["mlx90614"],
-            ["--session_dir", session_dir, "--addr", "0x5A", "--hz", "10"],
-            log_f,
+    use_mlx90614 = args.enable_mlx90614 or not args.disable_mlx90614
+    if use_mlx90614:
+        procs.append(
+            _spawn_module(
+                py,
+                "mlx90614",
+                LOGGER_MODULES["mlx90614"],
+                ["--session_dir", session_dir, "--addr", "0x5A", "--hz", "10"],
+                log_f,
+            )
         )
-    )
     procs.append(
         _spawn_module(
             py,
