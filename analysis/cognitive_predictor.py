@@ -12,7 +12,7 @@ Target: ExpressO MoCA score (0-100).
   - 40-69 = MCI range
   - <40 = Concern
 
-Note on the other AI's heuristic philosophy:
+Note on heuristic philosophy:
   Physio signals (HR, GSR, Blink) are used as STATE MODIFIERS
   (confidence adjusters), NOT as direct cognition scalers.
   This avoids confounds from caffeine, fitness, and medication.
@@ -38,7 +38,7 @@ class PredictionResult:
 
 class HeuristicPredictor:
     """
-    Implements H1-H7 from the other AI's specification.
+    Implements heuristics H1-H7.
     These are "soft nudges" on a logit scale, not hard score adjustments.
 
     Philosophy:

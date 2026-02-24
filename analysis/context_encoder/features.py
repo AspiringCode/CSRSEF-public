@@ -63,7 +63,6 @@ def compute_audio_features(audio_chunk: np.ndarray, sr: int) -> dict:
     rms_db = 20 * np.log10(rms + 1e-9)
     
     # Spectral Features
-    # N_fft = 512 for short 2s chunks? 2048 default usually ok (128ms)
     S = np.abs(librosa.stft(audio_chunk, n_fft=2048, hop_length=512))
     
     # Spectral Flatness
@@ -91,9 +90,7 @@ def compute_vad_frac(audio_chunk: np.ndarray, sr: int, energy_thresh: float = 0.
     # Energy
     rms_frames = librosa.feature.rms(y=audio_chunk, frame_length=frame_len, hop_length=hop)[0]
     
-    # Simple thresholding
-    # In real world, adaptive thresholding is better (e.g. relative to noise floor)
-    # But for now, fixed + dynamic floor
+    # Simple thresholding relative to noise floor
     noise_floor = np.percentile(rms_frames, 10) if len(rms_frames) > 0 else 0
     adaptive_thresh = max(energy_thresh, noise_floor * 2)
     
@@ -110,15 +107,15 @@ def compute_imu_features(imu_chunk: object) -> dict:
     if imu_chunk.empty:
         return {"acc_mag_var": 0.0, "gyro_mag_var": 0.0, "head_jitter": 0.0, "locomotion_conf": 0.0}
         
-    ax, ay, az = imu_chunk['ax'].values, imu_chunk['ay'].values, imu_chunk['az'].values
+    ax, ay, az = imu_chunk['ax_g'].values, imu_chunk['ay_g'].values, imu_chunk['az_g'].values
     
     # Magnitude
     acc_mag = np.sqrt(ax**2 + ay**2 + az**2)
     acc_mag_var = np.var(acc_mag)
     
     # Gyro magnitude and Jitter
-    if 'gx' in imu_chunk.columns:
-        gx, gy, gz = imu_chunk['gx'].values, imu_chunk['gy'].values, imu_chunk['gz'].values
+    if 'gx_dps' in imu_chunk.columns:
+        gx, gy, gz = imu_chunk['gx_dps'].values, imu_chunk['gy_dps'].values, imu_chunk['gz_dps'].values
         gyro_mag = np.sqrt(gx**2 + gy**2 + gz**2)
         gyro_mag_var = np.var(gyro_mag)
         head_jitter = np.sqrt(np.mean(gyro_mag**2))

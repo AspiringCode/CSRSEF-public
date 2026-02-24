@@ -102,7 +102,7 @@ class ContextPipeline:
 
             # --- IMU Processing ---
             if not imu_df.empty:
-                mask = (imu_df['t_ms'] >= t_start * 1000) & (imu_df['t_ms'] < t_end * 1000)
+                mask = (imu_df['t_unix_ms'] >= imu_df['t_unix_ms'].iloc[0] + t_start * 1000) & (imu_df['t_unix_ms'] < imu_df['t_unix_ms'].iloc[0] + t_end * 1000)
                 imu_chunk = imu_df[mask]
                 imu_feats = compute_imu_features(imu_chunk)
             else:
@@ -111,8 +111,8 @@ class ContextPipeline:
             # --- Physio & Eye Processing ---
             physio_feats = {}
             if not physio_df.empty:
-                # Assuming cols: t_ms, hr, gsr, temp...
-                mask_p = (physio_df['t_ms'] >= t_start * 1000) & (physio_df['t_ms'] < t_end * 1000)
+                # Assuming cols: t_unix_ms, hr, gsr, temp...
+                mask_p = (physio_df['t_unix_ms'] >= physio_df['t_unix_ms'].iloc[0] + t_start * 1000) & (physio_df['t_unix_ms'] < physio_df['t_unix_ms'].iloc[0] + t_end * 1000)
                 p_chunk = physio_df[mask_p]
                 if not p_chunk.empty:
                     physio_feats['hr_mean'] = p_chunk['hr_bpm'].mean() if 'hr_bpm' in p_chunk else 0.0
@@ -121,8 +121,8 @@ class ContextPipeline:
             
             eye_feats = {}
             if not eye_df.empty:
-                # Assuming cols: t_ms, blink_rate...
-                mask_e = (eye_df['t_ms'] >= t_start * 1000) & (eye_df['t_ms'] < t_end * 1000)
+                # Assuming cols: t_unix_ms, blink_rate...
+                mask_e = (eye_df['t_unix_ms'] >= eye_df['t_unix_ms'].iloc[0] + t_start * 1000) & (eye_df['t_unix_ms'] < eye_df['t_unix_ms'].iloc[0] + t_end * 1000)
                 e_chunk = eye_df[mask_e]
                 if not e_chunk.empty:
                      eye_feats['blink_rate'] = e_chunk['blink_rate'].mean() if 'blink_rate' in e_chunk else 0.0
@@ -250,16 +250,6 @@ class ContextPipeline:
         # 4. Aggregate to 60s
         df_sub = pd.DataFrame(sub_results)
         if not df_sub.empty:
-            # Serialize for CSV (Phase 1.1 "context_2s.csv" -> now "context_10s.csv" actually, but keeping name compatible?)
-            # Prompt asks for "context_2s.csv" to remain or similar. 
-            # We will save "context_subwindows.csv" and also filtered "context_2s.csv" if needed?
-            # Actually prompt says: "keep backward compatibility with the current tables". 
-            # Subwindow size is now 10s. We'll save it as context_subwindows.csv and symlink/copy to context_2s.csv 
-            # IF downstream strictly needs that name.
-            # But wait, research_tables uses `context_2s` for SPEECH ratio.
-            # I should output a CSV called `context_2s.csv` that just contains these 10s rows? 
-            # Or interpolate? 10s is fine. I'll save as `context_10s.csv` and also `context_2s.csv` to be safe.
-            
             # Handle embedding column serialization
             df_sub['e_ctx_str'] = df_sub['e_ctx'].apply(lambda x: json.dumps(x))
             
@@ -269,9 +259,7 @@ class ContextPipeline:
             df_sub.drop(columns=['e_ctx'], inplace=False).to_csv(out_sub_path, index=False)
             print(f"Saved {out_sub_path}")
             
-            # Save as context_2s.csv for compatibility (it's coarser now, but valid schema)
-            # But we need to rename some cols to match old schema if needed?
-            # Old schema: p_indoor, p_speech, noise_bucket, activity_bucket, e_ctx
+            # Save as context_2s.csv for compatibility (valid schema)
             compat_cols = {
                 "env_p_indoor": "p_indoor",
                 "speech_frac": "p_speech", 
@@ -387,15 +375,6 @@ class ContextPipeline:
             mean_emb = np.mean(embs, axis=0)
             
             # 4. Construct Legacy Tag (for research_tables.py)
-            # "indoor|noise:quiet|activity:sitting"
-            # Map standard buckets
-            # noise_bucket in subwindow is quiet/moderate/loud -> good.
-            # activity_bucket is still/light/active -> good.
-            # But we might want to inject locomotion? 
-            # Prompt says: "keep backward compatibility with the current tables".
-            # The current table logic rebuilds this tag from the 60s summary columns.
-            # We must output columns: noise_quiet_pct, etc.
-            
             row = {
                 "minute_idx": minute,
                 
