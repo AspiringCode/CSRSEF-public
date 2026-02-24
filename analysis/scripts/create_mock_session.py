@@ -14,9 +14,7 @@ import shutil
 import argparse
 import numpy as np
 import pandas as pd
-# Use moviepy or opencv to get duration if possible, else default to known or ask user
-# We'll use context_encoder.io_utils if available, but that requires the session structure first.
-# We'll try to just use raw ffmpeg or assumption.
+# Use opencv to get duration
 import cv2 
 
 def create_mock_session(video_path, output_root, session_name, motion="static"):
@@ -58,7 +56,7 @@ def create_mock_session(video_path, output_root, session_name, motion="static"):
     gy = np.zeros(n_samples)
     gz = np.zeros(n_samples)
     
-    # Add Gravity? Usually ay or az is ~9.8. Let's say ay is down (head vertical)
+    # Add Gravity (assume ay is down, head vertical)
     ay += 9.8
     
     if motion == "static":

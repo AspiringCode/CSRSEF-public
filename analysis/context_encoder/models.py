@@ -14,8 +14,17 @@ class VisionModel:
         self.prompts = ["an indoor scene", "an outdoor scene"]
         inputs = self.processor(text=self.prompts, return_tensors="pt", padding=True)
         with torch.no_grad():
-            self.text_features = self.model.get_text_features(**inputs.to(self.device))
-            self.text_features /= self.text_features.norm(dim=-1, keepdim=True)
+            text_features = self.model.get_text_features(**inputs.to(self.device))
+            if hasattr(text_features, 'text_embeds'):
+                text_features = text_features.text_embeds
+            elif not isinstance(text_features, torch.Tensor):
+                # Handle non-tensor outputs
+                if hasattr(text_features, 'pooler_output'):
+                    text_features = text_features.pooler_output
+                else:
+                    text_features = text_features[0]
+            
+            self.text_features = text_features / text_features.norm(dim=-1, keepdim=True)
 
     def predict(self, image: np.ndarray) -> dict:
         """
@@ -29,13 +38,21 @@ class VisionModel:
         
         with torch.no_grad():
             outputs = self.model.get_image_features(**inputs)
+            if hasattr(outputs, 'image_embeds'):
+                outputs = outputs.image_embeds
+            elif not isinstance(outputs, torch.Tensor):
+                if hasattr(outputs, 'pooler_output'):
+                    outputs = outputs.pooler_output
+                else:
+                    outputs = outputs[0]
+                    
             img_feats = outputs / outputs.norm(dim=-1, keepdim=True)
             
             # Similarity
             similarity = (img_feats @ self.text_features.T).softmax(dim=-1)
             p_indoor = similarity[0][0].item() # 0 is "indoor"
             
-            # Confidence roughly can be max_prob
+            # Confidence score
             confidence = similarity.max().item()
 
         return {
@@ -54,8 +71,16 @@ class AudioModel:
         self.prompts = ["indoor soundscape", "outdoor soundscape"]
         inputs = self.processor(text=self.prompts, return_tensors="pt", padding=True)
         with torch.no_grad():
-            self.text_features = self.model.get_text_features(**inputs.to(self.device))
-            self.text_features /= self.text_features.norm(dim=-1, keepdim=True)
+            text_features = self.model.get_text_features(**inputs.to(self.device))
+            if hasattr(text_features, 'text_embeds'):
+                text_features = text_features.text_embeds
+            elif not isinstance(text_features, torch.Tensor):
+                if hasattr(text_features, 'pooler_output'):
+                    text_features = text_features.pooler_output
+                else:
+                    text_features = text_features[0]
+                
+            self.text_features = text_features / text_features.norm(dim=-1, keepdim=True)
 
     def predict(self, audio_chunk: np.ndarray, sr: int) -> dict:
         """
@@ -63,15 +88,24 @@ class AudioModel:
             p_indoor: float 0-1
             embedding: np.ndarray
         """
-        # CLAP expects specific SR usually 48k, processor handles resampling ideally or we must?
-        # HuggingFace processor usually handles resampling if raw audio is passed
-        # The audio chunk comes recorded at 48k, in order to actually hear it, it gets split into right and left channels, with the 
-        # left channel being the one that is played. The audio is mono, that is why only the left audio comes in. The audio splitting is already handled by the 
-        
-        inputs = self.processor(audios=audio_chunk, sampling_rate=sr, return_tensors="pt").to(self.device)
+        import librosa
+        if sr != 48000:
+            audio_chunk = librosa.resample(audio_chunk, orig_sr=sr, target_sr=48000)
+            sr = 48000
+            
+        # Process audio input
+        inputs = self.processor(audio=audio_chunk, sampling_rate=sr, return_tensors="pt").to(self.device)
         
         with torch.no_grad():
             outputs = self.model.get_audio_features(**inputs)
+            if hasattr(outputs, 'audio_embeds'):
+                outputs = outputs.audio_embeds
+            elif not isinstance(outputs, torch.Tensor):
+                if hasattr(outputs, 'pooler_output'):
+                    outputs = outputs.pooler_output
+                else:
+                    outputs = outputs[0]
+                    
             audio_feats = outputs / outputs.norm(dim=-1, keepdim=True)
             
             similarity = (audio_feats @ self.text_features.T).softmax(dim=-1)
