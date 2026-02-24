@@ -106,9 +106,29 @@ def train_passive_model(
     print(f"  Samples: {len(X)}")
     print(f"  Participants: {len(np.unique(groups))}")
 
-    if len(np.unique(groups)) < n_splits:
-        n_splits = max(2, len(np.unique(groups)))
-        print(f"  Adjusted splits to {n_splits} (not enough participants)")
+    if len(np.unique(groups)) < 2:
+        print(f"  Only 1 participant — skipping cross-validation, training on all data")
+        final_model = xgb.XGBRegressor(
+            n_estimators=100,
+            max_depth=4,
+            learning_rate=0.1,
+            random_state=42,
+        )
+        final_model.fit(X, y)
+        preds = final_model.predict(X)
+        mae = mean_absolute_error(y, preds)
+        print(f"  In-sample MAE: {mae:.2f} (not meaningful with 1 participant)")
+
+        # Save
+        import joblib
+        os.makedirs(os.path.dirname(output_path), exist_ok=True)
+        joblib.dump(final_model, output_path)
+        print(f"\nSaved model to {output_path}")
+        meta_path = output_path.replace(".joblib", "_features.txt")
+        with open(meta_path, "w") as f:
+            f.write("\n".join(feature_cols))
+        print(f"Saved feature list to {meta_path}")
+        return
 
     gkf = GroupKFold(n_splits=n_splits)
     maes = []
