@@ -115,7 +115,10 @@ def _head_micro_response(imu_df: pd.DataFrame, ts_col: str, cue_ms: float) -> di
     pre = _slice_by_time(imu_df, ts_col, cue_ms - PRE_CUE_S * 1000, cue_ms)
     post = _slice_by_time(imu_df, ts_col, cue_ms, cue_ms + 3000)  # Short window: 3s
 
-    gyro_cols = [c for c in ['gx', 'gy', 'gz'] if c in imu_df.columns]
+    gyro_cols = [c for c in ['gx_dps', 'gy_dps', 'gz_dps'] if c in imu_df.columns]
+    if not gyro_cols:
+        # Fallback to old naming
+        gyro_cols = [c for c in ['gx', 'gy', 'gz'] if c in imu_df.columns]
     if not gyro_cols:
         return result
 
