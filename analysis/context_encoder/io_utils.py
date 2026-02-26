@@ -11,7 +11,7 @@ from typing import Optional, Tuple, List, Dict
 class IOHandler:
     def __init__(self, session_dir: str):
         self.session_dir = session_dir
-        self.video_path = self._find_file("video.mp4", ["*.mp4", "*.avi"])
+        self.video_path = self._find_file("video.mp4", ["*.mp4", "*.avi", "*.h264"])
         self.audio_path = self._find_file("audio.wav", ["*.wav"])
         self.imu_path = self._find_file("imu.csv", ["*imu*.csv"])
         self.physio_path = self._find_file("physio.csv", ["*physio*.csv", "max30102.csv"])
@@ -121,7 +121,10 @@ class VideoReader:
         self.cap = cv2.VideoCapture(video_path)
         self.fps = self.cap.get(cv2.CAP_PROP_FPS)
         self.frame_count = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        self.duration = self.frame_count / self.fps if self.fps > 0 else 0
+        # h264 files may return negative frame count
+        if self.frame_count <= 0:
+            self.frame_count = 0
+        self.duration = self.frame_count / self.fps if self.fps > 0 and self.frame_count > 0 else 0
 
     def get_frame_at(self, time_s: float) -> Optional[np.ndarray]:
         if not self.video_path or not self.cap.isOpened(): return None
