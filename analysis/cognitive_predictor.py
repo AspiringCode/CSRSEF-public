@@ -1,11 +1,12 @@
 """
-Gap 5: Cognitive Predictor — The Main AI Model.
+cognitive_predictor.py. Last edited: 2026-03-01
+Two-model cognitive prediction: XGBoost-Passive + XGBoost-Event + Heuristic confidence.
 
 Architecture:
   1. HeuristicPredictor: Literature-derived weights (H1-H7), works Day 1
-  2. PassivePredictor: XGBoost on 60s window aggregates (trains on data)
-  3. EventPredictor: GRU on cue-response sequences (trains on data)
-  4. StackedPredictor: Combines all three + isotonic calibration
+  2. PassivePredictor: XGBoost on session-level passive features (IMU, PPG, GSR, temp, CLIP/CLAP)
+  3. EventXGBPredictor: XGBoost on session-level event features (light cue responses)
+  4. StackedPredictor: α·passive + (1-α)·event, heuristics as confidence modifier ONLY
 
 Target: ExpressO MoCA score (0-100).
   - 70+ = Normal
@@ -18,6 +19,7 @@ Note on heuristic philosophy:
   This avoids confounds from caffeine, fitness, and medication.
 """
 
+import os
 import numpy as np
 from typing import Optional, Dict, Tuple
 from dataclasses import dataclass, field
@@ -166,83 +168,136 @@ class HeuristicPredictor:
         )
 
 
-# ── ML Predictors (Placeholders until training data exists) ──────
+# ── ML Predictors ────────────────────────────────────────────────
 
 
 class PassivePredictor:
     """
-    XGBoost model on daily/session-level aggregates.
-    Trains on: Table B4 features (passive window aggregates).
+    XGBoost model on session-level passive aggregates.
+    Trains on: IMU, PPG, GSR, temp, CLIP/CLAP features (no mic, no event).
     Predicts: ExpressO score (0-100).
     """
 
-    def __init__(self, model_path: str = None):
+    def __init__(self, model_path: str = None, features_path: str = None):
         self.model = None
+        self.feature_names = []
         self.model_path = model_path
         if model_path:
-            self._load(model_path)
+            self._load(model_path, features_path)
 
-    def _load(self, path: str):
+    def _load(self, model_path: str, features_path: str = None):
         try:
             import joblib
-            self.model = joblib.load(path)
-            print(f"Loaded PassivePredictor from {path}")
+            self.model = joblib.load(model_path)
+            print(f"Loaded PassivePredictor from {model_path}")
         except Exception as e:
             print(f"PassivePredictor not loaded: {e}")
             self.model = None
 
+        if features_path is None:
+            features_path = model_path.replace(".joblib", "_features.txt")
+        if os.path.exists(features_path):
+            with open(features_path) as f:
+                self.feature_names = [line.strip() for line in f if line.strip()]
+
     def is_trained(self) -> bool:
         return self.model is not None
 
-    def predict(self, features_array: np.ndarray) -> Tuple[float, float]:
-        """Returns (predicted_score, confidence)."""
+    def predict(self, features: dict) -> Tuple[float, float]:
+        """
+        Predict from a feature dict.
+        Returns (predicted_score, confidence).
+        """
         if not self.is_trained():
             return 0.0, 0.0
-        pred = float(self.model.predict(features_array.reshape(1, -1))[0])
-        return max(0, min(100, pred)), 0.8  # Fixed confidence for now
+
+        arr = np.array([features.get(f, 0.0) for f in self.feature_names],
+                       dtype=np.float64).reshape(1, -1)
+        pred = float(self.model.predict(arr)[0])
+        return max(0, min(100, pred)), 0.8
 
 
-class EventPredictor:
+class EventXGBPredictor:
     """
-    GRU/LSTM model on cue-response sequences.
-    Trains on: event_responses.csv (event-locked features).
-    Predicts: Event-based risk modifier.
+    XGBoost model on session-level event/cue-response aggregates.
+    Trains on: light cue response features (jitter, GSR, head movement, habituation).
+    Predicts: ExpressO score (0-100).
     """
 
-    def __init__(self, model_path: str = None):
+    def __init__(self, model_path: str = None, features_path: str = None):
         self.model = None
+        self.feature_names = []
         self.model_path = model_path
+        if model_path:
+            self._load(model_path, features_path)
+
+    def _load(self, model_path: str, features_path: str = None):
+        try:
+            import joblib
+            self.model = joblib.load(model_path)
+            print(f"Loaded EventXGBPredictor from {model_path}")
+        except Exception as e:
+            print(f"EventXGBPredictor not loaded: {e}")
+            self.model = None
+
+        if features_path is None:
+            features_path = model_path.replace(".joblib", "_features.txt")
+        if os.path.exists(features_path):
+            with open(features_path) as f:
+                self.feature_names = [line.strip() for line in f if line.strip()]
 
     def is_trained(self) -> bool:
         return self.model is not None
 
-    def predict(self, event_sequence: np.ndarray) -> Tuple[float, float]:
-        """Returns (risk_modifier, confidence)."""
+    def predict(self, features: dict) -> Tuple[float, float]:
+        """
+        Predict from a feature dict.
+        Returns (predicted_score, confidence).
+        """
         if not self.is_trained():
             return 0.0, 0.0
-        return 0.0, 0.0  # Placeholder
+
+        arr = np.array([features.get(f, 0.0) for f in self.feature_names],
+                       dtype=np.float64).reshape(1, -1)
+        pred = float(self.model.predict(arr)[0])
+        return max(0, min(100, pred)), 0.8
 
 
 # ── Stacked Predictor (Final combiner) ───────────────────────────
 
 class StackedPredictor:
     """
-    Combines Heuristic + Passive + Event predictions.
+    Combines Passive + Event XGBoost predictions with heuristic confidence.
 
-    Priority:
-      1. If ML models are trained → use ML (weighted average)
-      2. If no ML models → use Heuristic only
-      3. Always apply H4 (uncertainty gate) to final confidence
+    When ML models are loaded:
+      final_score = α · passive_score + (1-α) · event_score
+      Heuristics modify CONFIDENCE only (no score changes).
+
+    When no ML models are loaded:
+      Falls back to heuristic-only mode.
     """
 
     def __init__(
         self,
         passive_model_path: str = None,
         event_model_path: str = None,
+        blend_weight_path: str = None,
     ):
         self.heuristic = HeuristicPredictor()
         self.passive = PassivePredictor(passive_model_path)
-        self.event = EventPredictor(event_model_path)
+        self.event = EventXGBPredictor(event_model_path)
+        self.alpha = self._load_alpha(blend_weight_path)
+
+    @staticmethod
+    def _load_alpha(path: str) -> float:
+        """Load blend weight α from file. Defaults to 1.0 (passive-only)."""
+        if path and os.path.exists(path):
+            try:
+                with open(path) as f:
+                    return float(f.read().strip())
+            except Exception:
+                pass
+        return 1.0
 
     def predict(self, features: dict) -> PredictionResult:
         """
@@ -251,46 +306,42 @@ class StackedPredictor:
         Args:
             features: Combined dict of passive + event + quality features.
         """
-        # Always run heuristic
+        # Always run heuristic (for confidence modifiers)
         h_result = self.heuristic.predict(features)
 
-        if not self.passive.is_trained() and not self.event.is_trained():
-            # No ML → heuristic only
+        has_passive = self.passive.is_trained()
+        has_event = self.event.is_trained()
+
+        if not has_passive and not has_event:
+            # No ML models → heuristic-only fallback
             return h_result
 
-        # If ML is available, blend
-        final_score = h_result.expresso_score
-        final_conf = h_result.confidence
-        weights = {"heuristic": 0.2}  # Heuristic gets small weight when ML exists
+        # ML models available → compute blended score
+        if has_passive and has_event:
+            p_score, p_conf = self.passive.predict(features)
+            e_score, e_conf = self.event.predict(features)
+            final_score = self.alpha * p_score + (1 - self.alpha) * e_score
+            ml_conf = min(p_conf, e_conf)
+        elif has_passive:
+            p_score, p_conf = self.passive.predict(features)
+            final_score = p_score
+            ml_conf = p_conf
+        else:
+            e_score, e_conf = self.event.predict(features)
+            final_score = e_score
+            ml_conf = e_conf
 
-        if self.passive.is_trained():
-            # Build feature array from dict (would need column mapping)
-            # For now, placeholder
-            p_score, p_conf = self.passive.predict(np.zeros(10))
-            weights["passive"] = 0.5
-            final_score = (
-                weights["heuristic"] * h_result.expresso_score
-                + weights["passive"] * p_score
-            )
-            final_conf = min(final_conf, p_conf)
-
-        if self.event.is_trained():
-            e_modifier, e_conf = self.event.predict(np.zeros((10, 5)))
-            weights["event"] = 0.3
-            final_score += weights["event"] * e_modifier
-
-        # Normalize weights
-        total_weight = sum(weights.values())
-        if total_weight > 0:
-            final_score /= total_weight
-
-        # Apply confidence from H4
-        final_conf *= h_result.confidence
+        # Heuristics modify CONFIDENCE only when ML models are available
+        final_conf = ml_conf * h_result.confidence
 
         return PredictionResult(
             expresso_score=round(max(0, min(100, final_score)), 1),
             confidence=round(max(0.1, min(1.0, final_conf)), 3),
             heuristics_fired=h_result.heuristics_fired,
             quality_flags=h_result.quality_flags,
-            explanation=h_result.explanation + f" | ML models: passive={self.passive.is_trained()}, event={self.event.is_trained()}",
+            explanation=(
+                h_result.explanation
+                + f" | ML models: passive={has_passive}, event={has_event}"
+                + f", α={self.alpha:.3f}"
+            ),
         )

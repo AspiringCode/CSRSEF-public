@@ -1,3 +1,7 @@
+"""
+features.py. Last edited: 2026-02-28, Brief overview: Utility functions for computing signal features from raw sensor data.
+Summary: This file extracts low-level features—such as audio rms, vocal activity, IMU variances, and clipping quality metrics—from 10-second data subwindows to help the context encoder classify the user's current environment and activity state.
+"""
 import numpy as np
 import scipy.stats
 import librosa
@@ -11,7 +15,7 @@ def compute_quality_flags(
     context_entropy: float = 0.0,
 ) -> dict:
     """
-    Gap 1: Quality Gating.
+    Quality Gating.
     Returns boolean flags for each quality issue detected.
     Windows with flags should be excluded from baseline estimation
     and should reduce model confidence.

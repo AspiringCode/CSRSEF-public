@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks
 
+from analysis.event_detector import compute_modality_features
+
 
 def _load_csv_if_exists(path: str) -> pd.DataFrame:
     if not path or not os.path.exists(path):
@@ -124,6 +126,10 @@ def build_b4_table(
     context_2s = _load_csv_if_exists(_first_existing(context_dir, ["context_2s.csv"]))
     context_60s = _load_csv_if_exists(_first_existing(context_dir, ["context_60s.csv"]))
 
+    # ── Session-level event features ─────────────────────────────
+    event_responses = _load_csv_if_exists(_first_existing(context_dir, ["event_responses.csv"]))
+    evt_features = compute_modality_features(event_responses)
+
     for df, ts_col in ((imu, "t_unix_ms"), (ppg, "t_unix_ms_read"), (gsr, "t_unix_ms")):
         if ts_col in df.columns:
             df[ts_col] = _to_num(df[ts_col])
@@ -229,6 +235,12 @@ def build_b4_table(
                 "Blink_Rate_per_min": "",
                 "Speech_Silence_Ratio": "" if ss_ratio is None else round(ss_ratio, 4),
                 "Environmental_Context_Tag": env_tag,
+                # Session-level event features (same across all minutes)
+                "Light_Habituation_Slope": evt_features.get("light_habituation_slope", ""),
+                "Light_Mean_Jitter_ms": evt_features.get("light_mean_jitter_ms", ""),
+                "Light_Mean_GSR_Delta": evt_features.get("light_mean_delta_gsr", ""),
+                "Light_Mean_Head_Response": evt_features.get("light_mean_head_response", ""),
+                "Light_Valid_Events": evt_features.get("light_event_count", ""),
                 "Notes": notes,
             }
         )
