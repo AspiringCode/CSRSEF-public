@@ -1,3 +1,11 @@
+"""
+pipeline.py. 
+Last edited: 2026-02-28
+Brief overview: Core pipeline for multimodal context feature extraction.
+Summary: This file defines the ContextPipeline, which orchestrates the loading, synchronized temporal slicing, 
+and inference of video, audio, IMU, and physiological data to produce aggregated environmental labels and 10-second
+ and 60-second semantic embeddings for predicting cognitive scores.
+"""
 import os
 import json
 import torch
@@ -127,7 +135,7 @@ class ContextPipeline:
                 if not e_chunk.empty:
                      eye_feats['blink_rate'] = e_chunk['blink_rate'].mean() if 'blink_rate' in e_chunk else 0.0
                 
-            # --- Quality Gating (Gap 1) ---
+            # --- Quality Gating ---
             q_flags = compute_quality_flags(
                 audio_chunk=audio_chunk,
                 frame=frame,
@@ -136,7 +144,7 @@ class ContextPipeline:
                 context_entropy=0.0,
             )
 
-            # --- Social Context (Gap 2) ---
+            # --- Social Context ---
             spectral_flat = audio_feats.get('spectral_flatness', 0.5)
             if speech_frac > 0.35 and spectral_flat < 0.3:
                 social_label = "with_others"
@@ -291,7 +299,7 @@ class ContextPipeline:
         except Exception as e:
             print(f"Table Build Error: {e}")
 
-        # 7. Event-Locked Feature Extraction (Gap 3)
+        # 7. Event-Locked Feature Extraction
         try:
             from analysis.event_detector import process_cues
             # Load raw sensor files for event analysis

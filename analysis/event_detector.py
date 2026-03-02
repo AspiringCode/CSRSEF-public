@@ -1,14 +1,6 @@
 """
-Gap 3: Event-Locked Feature Extraction.
-
-Reads `light_cues.csv` (and future `vibration_cues.csv`) from a session
-and computes physiological/IMU response features around each cue timestamp.
-
-Output: `event_responses.csv` with one row per cue event.
-
-Cue CSV schema (from log_light_cues_ws281x.py):
-  event_id, modality, planned_offset_s, planned_t_unix_ms,
-  fired_t_unix_ms, jitter_ms, r, g, b, on_ms, status
+event_detector.py. Last edited: 2026-02-28, Brief overview: Module to extract event-locked physiological and behavioral features.
+Summary: This file detects and extracts short-window features immediately around timestamped cues like lights and vibrations. It loads related physiological IMU data, gauges baseline behavior beforehand, and processes the HR, GSR, and gyro responses right after the cue, as well as tracking habituation slopes to test the participant's responsiveness across the session.
 """
 
 import os
@@ -158,6 +150,96 @@ def _habituation_index(response_magnitudes: list) -> Optional[float]:
     x, y = x[mask], y[mask]
     slope = float(np.polyfit(x, y, 1)[0])
     return round(slope, 6)
+
+
+def compute_modality_features(event_df: pd.DataFrame) -> dict:
+    """
+    Aggregate per-event responses into session-level features, grouped by modality.
+
+    Args:
+        event_df: DataFrame from event_responses.csv with columns:
+            modality, jitter_ms, delta_gsr_amplitude, head_response_deg_s, etc.
+
+    Returns:
+        Dict of session-level features:
+            Per-modality: {mod}_mean_jitter_ms, {mod}_std_jitter_ms,
+                          {mod}_mean_delta_gsr, {mod}_std_delta_gsr,
+                          {mod}_mean_head_response, {mod}_habituation_slope,
+                          {mod}_event_count
+            General: valid_response_rate, total_event_count
+    """
+    features = {}
+
+    if event_df is None or event_df.empty:
+        features["valid_response_rate"] = 0.0
+        features["total_event_count"] = 0
+        return features
+
+    features["total_event_count"] = len(event_df)
+
+    # Valid response = has a measurable GSR or head response
+    has_gsr = event_df.get("delta_gsr_amplitude", pd.Series(dtype=float)).notna()
+    has_head = event_df.get("head_response_deg_s", pd.Series(dtype=float)).notna()
+    valid_mask = has_gsr | has_head
+    features["valid_response_rate"] = round(float(valid_mask.mean()), 4)
+
+    # Per-modality aggregates
+    modality_col = "modality"
+    if modality_col not in event_df.columns:
+        # No modality info — treat all events as a single unknown group
+        event_df = event_df.copy()
+        event_df[modality_col] = "unknown"
+
+    modalities = event_df[modality_col].dropna().unique().tolist()
+    habituation_slopes = {}  # Store for cross-modal comparison
+
+    for mod in modalities:
+        mod_df = event_df[event_df[modality_col] == mod]
+        prefix = f"{mod}"
+
+        # Jitter
+        jitter = mod_df["jitter_ms"].dropna() if "jitter_ms" in mod_df.columns else pd.Series(dtype=float)
+        features[f"{prefix}_mean_jitter_ms"] = round(float(jitter.mean()), 3) if len(jitter) > 0 else None
+        features[f"{prefix}_std_jitter_ms"] = round(float(jitter.std()), 3) if len(jitter) > 1 else None
+
+        # GSR delta
+        gsr = mod_df["delta_gsr_amplitude"].dropna() if "delta_gsr_amplitude" in mod_df.columns else pd.Series(dtype=float)
+        features[f"{prefix}_mean_delta_gsr"] = round(float(gsr.mean()), 6) if len(gsr) > 0 else None
+        features[f"{prefix}_std_delta_gsr"] = round(float(gsr.std()), 6) if len(gsr) > 1 else None
+
+        # Head response
+        head = mod_df["head_response_deg_s"].dropna() if "head_response_deg_s" in mod_df.columns else pd.Series(dtype=float)
+        features[f"{prefix}_mean_head_response"] = round(float(head.mean()), 4) if len(head) > 0 else None
+
+        # Habituation slope — linear regression of delta_gsr across sequential cues
+        # Negative = normal habituation, zero/positive = impaired (Hultsch et al. 2002)
+        gsr_sequence = gsr.values.tolist() if len(gsr) > 0 else []
+        slope = _habituation_index(gsr_sequence)
+        features[f"{prefix}_habituation_slope"] = slope
+        habituation_slopes[mod] = slope
+
+        # Event count for this modality
+        features[f"{prefix}_event_count"] = len(mod_df)
+
+    # ── Cross-modal features (future-proofing for vibration) ────────
+    if "vibration" in modalities and "light" in modalities:
+        light_slope = habituation_slopes.get("light")
+        vibration_slope = habituation_slopes.get("vibration")
+        if light_slope is not None and vibration_slope is not None:
+            features["modality_habituation_diff"] = round(light_slope - vibration_slope, 6)
+        else:
+            features["modality_habituation_diff"] = None
+
+        # Cross-modal GSR enhancement: does adding a second modality
+        # amplify or suppress the GSR response?
+        light_gsr = features.get("light_mean_delta_gsr")
+        vib_gsr = features.get("vibration_mean_delta_gsr")
+        if light_gsr is not None and vib_gsr is not None and light_gsr > 0:
+            features["cross_modal_gsr_enhancement"] = round(vib_gsr / light_gsr, 4)
+        else:
+            features["cross_modal_gsr_enhancement"] = None
+
+    return features
 
 
 def process_cues(

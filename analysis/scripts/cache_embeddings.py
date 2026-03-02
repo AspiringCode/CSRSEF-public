@@ -1,5 +1,5 @@
 """
-Script to cache embeddings (Vision, Audio, IMU) for Phase 3 training.
+Script to cache embeddings (Vision, Audio, IMU)
 """
 import os
 import argparse

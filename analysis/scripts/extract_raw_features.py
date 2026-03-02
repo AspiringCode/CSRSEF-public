@@ -16,6 +16,8 @@ import argparse
 import numpy as np
 import pandas as pd
 
+from analysis.event_detector import process_cues, compute_modality_features
+
 
 def compute_imu_features(imu_path: str) -> dict:
     """Extract movement features from raw IMU data."""
@@ -210,10 +212,61 @@ def process_session(session_dir: str, session_id: str) -> dict:
     if os.path.exists(temp_path) and os.path.getsize(temp_path) > 100:
         features.update(compute_temp_features(temp_path))
 
-    # Microphone
-    mic_path = os.path.join(session_dir, "mic.csv")
-    if os.path.exists(mic_path) and os.path.getsize(mic_path) > 100:
-        features.update(compute_mic_features(mic_path))
+    # TODO: Re-enable when microphone hardware is ready
+    # mic_path = os.path.join(session_dir, "mic.csv")
+    # if os.path.exists(mic_path) and os.path.getsize(mic_path) > 100:
+    #     features.update(compute_mic_features(mic_path))
+
+    # ── Event features (light cue responses) ─────────────────────
+    # Load sensor DataFrames for event detection
+    imu_df = None
+    imu_path = os.path.join(session_dir, "imu.csv")
+    if os.path.exists(imu_path) and os.path.getsize(imu_path) > 100:
+        try:
+            imu_df = pd.read_csv(imu_path)
+        except Exception:
+            pass
+
+    gsr_df = None
+    gsr_path = os.path.join(session_dir, "gsr.csv")
+    if os.path.exists(gsr_path) and os.path.getsize(gsr_path) > 100:
+        try:
+            gsr_df = pd.read_csv(gsr_path)
+        except Exception:
+            pass
+
+    ppg_df = None
+    ppg_path = os.path.join(session_dir, "ppg.csv")
+    if os.path.exists(ppg_path) and os.path.getsize(ppg_path) > 100:
+        try:
+            ppg_df = pd.read_csv(ppg_path)
+        except Exception:
+            pass
+
+    # Generate event_responses.csv and compute session-level aggregates
+    evt_output_dir = os.path.join(os.path.dirname(session_dir), "..", "output", session_id)
+    evt_path = process_cues(
+        session_dir=session_dir,
+        output_dir=evt_output_dir,
+        ppg_df=ppg_df,
+        gsr_df=gsr_df,
+        imu_df=imu_df,
+    )
+
+    if evt_path and os.path.exists(evt_path):
+        try:
+            event_df = pd.read_csv(evt_path)
+            evt_features = compute_modality_features(event_df)
+            # Prefix all event features with evt_
+            for k, v in evt_features.items():
+                features[f"evt_{k}"] = v
+        except Exception as e:
+            print(f"  WARN: Event feature extraction failed: {e}")
+    else:
+        # No cue data — still add empty event features
+        evt_features = compute_modality_features(pd.DataFrame())
+        for k, v in evt_features.items():
+            features[f"evt_{k}"] = v
 
     return features
 

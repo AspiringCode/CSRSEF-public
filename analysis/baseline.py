@@ -1,5 +1,5 @@
 """
-Gap 4: Within-Person Baseline Normalization.
+Within-Person Baseline Normalization.
 
 Computes context-conditioned z-scores for physiological/behavioral features.
 The key insight: Person A's resting HR of 60 is different from Person B's 85.
