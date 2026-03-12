@@ -3,9 +3,10 @@ from dataclasses import dataclass
 @dataclass
 class ContextConfig:
     # Windowing
-    subwindow_len_s: float = 10.0 # Phase 1.1: 10s subwindows
-    agg_len_s: float = 60.0       # Aggregate to 60s
-    hop_len_s: float = 10.0       # Non-overlapping for simplicity in subwindows
+    subwindow_len_s: float = 10.0   # Phase 1.1: 10s subwindows
+    agg_len_s: float = 30.0         # Canonical passive-model aggregation
+    compat_agg_len_s: float = 60.0  # Backward-compatible legacy aggregation
+    hop_len_s: float = 10.0         # Non-overlapping for simplicity in subwindows
     
     # Audio
     sample_rate: int = 16000

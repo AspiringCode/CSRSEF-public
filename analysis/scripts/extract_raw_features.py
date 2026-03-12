@@ -1,8 +1,11 @@
 """
-Direct Feature Extraction from Raw Sensor CSVs.
+extract_raw_features.py. Last edited: 2026-03-11
+Direct feature extraction from raw sensor CSVs.
 
-Bypasses the full pipeline (which requires audio/vision models) and
-produces context_60s.csv directly from IMU, PPG, GSR, and temp CSVs.
+Bypasses the full pipeline and produces ordered passive context windows:
+  - context_30s.csv (canonical passive-model input)
+  - context_60s.csv (backward-compatible aggregate)
+It also writes event_responses.csv for the session when cue logs exist.
 
 Usage:
     python -m analysis.scripts.extract_raw_features \
@@ -13,40 +16,80 @@ Usage:
 
 import os
 import argparse
+import math
 import numpy as np
 import pandas as pd
 
-from analysis.event_detector import process_cues, compute_modality_features
+from analysis.event_detector import process_cues
 
 
-def compute_imu_features(imu_path: str) -> dict:
-    """Extract movement features from raw IMU data."""
-    df = pd.read_csv(imu_path)
+PASSIVE_WINDOW_S = 30.0
+LEGACY_WINDOW_S = 60.0
+
+
+def _read_csv(path: str) -> pd.DataFrame:
+    if path and os.path.exists(path) and os.path.getsize(path) > 0:
+        try:
+            return pd.read_csv(path)
+        except Exception:
+            return pd.DataFrame()
+    return pd.DataFrame()
+
+
+def _slice_window(df: pd.DataFrame, ts_col: str, start_ms: float, end_ms: float) -> pd.DataFrame:
+    if df.empty or ts_col not in df.columns:
+        return pd.DataFrame()
+    return df[(df[ts_col] >= start_ms) & (df[ts_col] < end_ms)].copy()
+
+
+def _session_bounds(sensor_frames: list) -> tuple:
+    starts = []
+    ends = []
+    for df, ts_col in sensor_frames:
+        if df.empty or ts_col not in df.columns:
+            continue
+        vals = pd.to_numeric(df[ts_col], errors="coerce").dropna()
+        if vals.empty:
+            continue
+        starts.append(float(vals.min()))
+        ends.append(float(vals.max()))
+    if not starts or not ends:
+        return None, None
+    return min(starts), max(ends)
+
+
+def compute_imu_features(df: pd.DataFrame) -> dict:
+    """Extract movement features from an IMU chunk."""
     if len(df) < 10:
         return {}
 
     features = {}
-    # Acceleration magnitude
-    ax, ay, az = df["ax_g"].values, df["ay_g"].values, df["az_g"].values
-    accel_mag = np.sqrt(ax**2 + ay**2 + az**2)
+    ax = df["ax_g"].to_numpy(dtype=float)
+    ay = df["ay_g"].to_numpy(dtype=float)
+    az = df["az_g"].to_numpy(dtype=float)
+    accel_mag = np.sqrt(ax ** 2 + ay ** 2 + az ** 2)
     features["mean_accel_mag"] = float(np.mean(accel_mag))
     features["std_accel_mag"] = float(np.std(accel_mag))
 
-    # Gyroscope magnitude (head movement)
-    gx, gy, gz = df["gx_dps"].values, df["gy_dps"].values, df["gz_dps"].values
-    gyro_mag = np.sqrt(gx**2 + gy**2 + gz**2)
+    gx = df["gx_dps"].to_numpy(dtype=float)
+    gy = df["gy_dps"].to_numpy(dtype=float)
+    gz = df["gz_dps"].to_numpy(dtype=float)
+    gyro_mag = np.sqrt(gx ** 2 + gy ** 2 + gz ** 2)
     features["mean_gyro_mag"] = float(np.mean(gyro_mag))
     features["std_gyro_mag"] = float(np.std(gyro_mag))
     features["max_gyro_mag"] = float(np.max(gyro_mag))
 
-    # Jerk (derivative of acceleration)
-    dt = np.diff(df["t_unix_ms"].values) / 1000.0  # seconds
-    dt[dt == 0] = 0.001  # avoid division by zero
-    jerk = np.diff(accel_mag) / dt
-    features["mean_jerk"] = float(np.mean(np.abs(jerk)))
-    features["std_jerk"] = float(np.std(jerk))
+    ts = pd.to_numeric(df["t_unix_ms"], errors="coerce").to_numpy(dtype=float)
+    dt = np.diff(ts) / 1000.0
+    if len(dt) > 0:
+        dt[dt == 0] = 0.001
+        jerk = np.diff(accel_mag) / dt
+        features["mean_jerk"] = float(np.mean(np.abs(jerk)))
+        features["std_jerk"] = float(np.std(jerk))
+    else:
+        features["mean_jerk"] = 0.0
+        features["std_jerk"] = 0.0
 
-    # IMU variance per axis (stability proxy)
     features["var_ax"] = float(np.var(ax))
     features["var_ay"] = float(np.var(ay))
     features["var_az"] = float(np.var(az))
@@ -54,227 +97,179 @@ def compute_imu_features(imu_path: str) -> dict:
     features["var_gy"] = float(np.var(gy))
     features["var_gz"] = float(np.var(gz))
 
-    # Locomotion confidence (simple: high accel variance = moving)
     total_var = features["var_ax"] + features["var_ay"] + features["var_az"]
-    features["locomotion_conf"] = float(min(1.0, total_var * 50))
-
-    # Gait stability variance (gyro variance under movement)
+    features["locomotion_conf"] = float(min(1.0, total_var * 50.0))
     features["gait_stability_var"] = float(np.var(gyro_mag))
-
     return features
 
 
-def compute_ppg_features(ppg_path: str) -> dict:
-    """Extract heart-related features from raw PPG data."""
-    df = pd.read_csv(ppg_path)
+def compute_ppg_features(df: pd.DataFrame) -> dict:
+    """Extract heart-related features from a PPG chunk."""
     if len(df) < 20:
         return {}
 
-    features = {}
-    # Filter out empty/error rows
     valid = df.dropna(subset=["red_raw_18b", "ir_raw_18b"])
     if "empty" in valid.columns:
         valid = valid[valid["empty"] == 0]
-
     if len(valid) < 20:
         return {}
 
-    ir = valid["ir_raw_18b"].values.astype(float)
-    red = valid["red_raw_18b"].values.astype(float)
-    ts = valid["t_unix_ms_read"].values.astype(float)
+    ir = valid["ir_raw_18b"].to_numpy(dtype=float)
+    red = valid["red_raw_18b"].to_numpy(dtype=float)
+    ts = pd.to_numeric(valid["t_unix_ms_read"], errors="coerce").to_numpy(dtype=float)
 
-    features["mean_ir"] = float(np.mean(ir))
-    features["std_ir"] = float(np.std(ir))
-    features["mean_red"] = float(np.mean(red))
-    features["std_red"] = float(np.std(red))
+    features = {
+        "mean_ir": float(np.mean(ir)),
+        "std_ir": float(np.std(ir)),
+        "mean_red": float(np.mean(red)),
+        "std_red": float(np.std(red)),
+        "red_ir_ratio": float(np.mean(red) / np.mean(ir)) if np.mean(ir) > 0 else 0.0,
+    }
 
-    # Pulse ratio (proxy for SpO2 calculation)
-    if np.mean(ir) > 0:
-        features["red_ir_ratio"] = float(np.mean(red) / np.mean(ir))
-    else:
-        features["red_ir_ratio"] = 0.0
-
-    # PPG variability (proxy for HRV)
-    ir_detrended = ir - np.convolve(ir, np.ones(50)/50, mode="same")
+    ir_detrended = ir - np.convolve(ir, np.ones(50) / 50, mode="same")
     features["ppg_variability"] = float(np.std(ir_detrended))
-
-    # Duration in seconds
-    if len(ts) > 1:
-        duration_s = (ts[-1] - ts[0]) / 1000.0
-        features["ppg_duration_s"] = float(duration_s)
-    else:
-        features["ppg_duration_s"] = 0.0
-
+    features["ppg_duration_s"] = float((ts[-1] - ts[0]) / 1000.0) if len(ts) > 1 else 0.0
     return features
 
 
-def compute_gsr_features(gsr_path: str) -> dict:
-    """Extract galvanic skin response features."""
-    df = pd.read_csv(gsr_path)
+def compute_gsr_features(df: pd.DataFrame) -> dict:
+    """Extract galvanic skin response features from a GSR chunk."""
     if len(df) < 5:
         return {}
 
-    features = {}
-    volts = df["volts"].values.astype(float)
-    features["mean_gsr_volts"] = float(np.mean(volts))
-    features["std_gsr_volts"] = float(np.std(volts))
-    features["max_gsr_volts"] = float(np.max(volts))
-    features["min_gsr_volts"] = float(np.min(volts))
-    features["gsr_range"] = float(np.max(volts) - np.min(volts))
+    volts = df["volts"].to_numpy(dtype=float)
+    mean_v = float(np.mean(volts))
+    std_v = float(np.std(volts))
+    features = {
+        "mean_gsr_volts": mean_v,
+        "std_gsr_volts": std_v,
+        "max_gsr_volts": float(np.max(volts)),
+        "min_gsr_volts": float(np.min(volts)),
+        "gsr_range": float(np.max(volts) - np.min(volts)),
+        "mean_scl": float(1.0 / mean_v) if mean_v > 0 else 0.0,
+    }
 
-    # Skin conductance level (inverse of resistance)
-    features["mean_scl"] = float(1.0 / np.mean(volts)) if np.mean(volts) > 0 else 0.0
-
-    # Number of GSR peaks (simple threshold crossing)
-    mean_v = np.mean(volts)
-    std_v = np.std(volts)
     if std_v > 0:
-        peaks = np.sum(volts > mean_v + 1.5 * std_v)
-        features["gsr_peaks"] = int(peaks)
+        features["gsr_peaks"] = int(np.sum(volts > mean_v + 1.5 * std_v))
     else:
         features["gsr_peaks"] = 0
-
     return features
 
 
-def compute_temp_features(temp_path: str) -> dict:
-    """Extract temperature features."""
-    df = pd.read_csv(temp_path)
+def compute_temp_features(df: pd.DataFrame) -> dict:
+    """Extract temperature features from a temperature chunk."""
     if len(df) < 5:
         return {}
 
-    features = {}
-    ambient = df["temp_ambient_c"].values.astype(float)
-    obj = df["temp_object_c"].values.astype(float)
-
-    features["mean_temp_ambient"] = float(np.mean(ambient))
-    features["std_temp_ambient"] = float(np.std(ambient))
-    features["mean_temp_object"] = float(np.mean(obj))
-    features["std_temp_object"] = float(np.std(obj))
-    features["temp_diff"] = float(np.mean(obj) - np.mean(ambient))
-
-    return features
+    ambient = df["temp_ambient_c"].to_numpy(dtype=float)
+    obj = df["temp_object_c"].to_numpy(dtype=float)
+    return {
+        "mean_temp_ambient": float(np.mean(ambient)),
+        "std_temp_ambient": float(np.std(ambient)),
+        "mean_temp_object": float(np.mean(obj)),
+        "std_temp_object": float(np.std(obj)),
+        "temp_diff": float(np.mean(obj) - np.mean(ambient)),
+    }
 
 
-def compute_mic_features(mic_path: str) -> dict:
-    """Extract microphone-level features from mic.csv."""
-    try:
-        df = pd.read_csv(mic_path)
-    except Exception:
-        return {}
-    if len(df) < 5:
-        return {}
+def build_passive_windows(
+    session_id: str,
+    imu_df: pd.DataFrame,
+    ppg_df: pd.DataFrame,
+    gsr_df: pd.DataFrame,
+    temp_df: pd.DataFrame,
+    window_s: float,
+    index_col: str,
+) -> pd.DataFrame:
+    sensor_frames = [
+        (imu_df, "t_unix_ms"),
+        (ppg_df, "t_unix_ms_read"),
+        (gsr_df, "t_unix_ms"),
+        (temp_df, "t_unix_ms"),
+    ]
+    session_start_ms, session_end_ms = _session_bounds(sensor_frames)
+    if session_start_ms is None or session_end_ms is None:
+        return pd.DataFrame()
 
-    features = {}
+    window_ms = window_s * 1000.0
+    num_windows = max(1, int(math.ceil((session_end_ms - session_start_ms) / window_ms)))
+    rows = []
 
-    # Handle different mic.csv schemas
-    if "rms" in df.columns:
-        rms = df["rms"].values.astype(float)
-        features["mean_rms"] = float(np.mean(rms))
-        features["std_rms"] = float(np.std(rms))
-        features["max_rms"] = float(np.max(rms))
-        speech_threshold = 0.01
-        features["est_speech_frac"] = float(np.mean(rms > speech_threshold))
-    if "peak" in df.columns:
-        peak = df["peak"].values.astype(float)
-        features["mean_peak"] = float(np.mean(peak))
+    for window_idx in range(num_windows):
+        start_ms = session_start_ms + window_idx * window_ms
+        end_ms = start_ms + window_ms
 
-    # If mic.csv only has timestamps + frames (no rms/peak), derive basic stats
-    if "frames" in df.columns and "mean_rms" not in features:
-        features["mic_frames_total"] = int(df["frames"].sum())
-        if "overflowed" in df.columns:
-            features["mic_overflow_frac"] = float(df["overflowed"].mean())
+        imu_chunk = _slice_window(imu_df, "t_unix_ms", start_ms, end_ms)
+        ppg_chunk = _slice_window(ppg_df, "t_unix_ms_read", start_ms, end_ms)
+        gsr_chunk = _slice_window(gsr_df, "t_unix_ms", start_ms, end_ms)
+        temp_chunk = _slice_window(temp_df, "t_unix_ms", start_ms, end_ms)
 
-    return features
+        if imu_chunk.empty and ppg_chunk.empty and gsr_chunk.empty and temp_chunk.empty:
+            continue
+
+        row = {
+            "session_id": session_id,
+            index_col: int(window_idx),
+            "window_start_ms": int(start_ms),
+            "window_end_ms": int(end_ms),
+        }
+        row.update(compute_imu_features(imu_chunk))
+        row.update(compute_ppg_features(ppg_chunk))
+        row.update(compute_gsr_features(gsr_chunk))
+        row.update(compute_temp_features(temp_chunk))
+        rows.append(row)
+
+    if not rows:
+        return pd.DataFrame()
+
+    return pd.DataFrame(rows).sort_values(index_col).reset_index(drop=True)
 
 
-def process_session(session_dir: str, session_id: str) -> dict:
-    """Extract all available features from a single session."""
-    features = {"session_id": session_id}
+def process_session(session_dir: str, session_id: str, output_session_dir: str) -> tuple:
+    """Extract passive windows and event responses for a single session."""
+    imu_df = _read_csv(os.path.join(session_dir, "imu.csv"))
+    ppg_df = _read_csv(os.path.join(session_dir, "ppg.csv"))
+    gsr_df = _read_csv(os.path.join(session_dir, "gsr.csv"))
+    temp_df = _read_csv(os.path.join(session_dir, "temp.csv"))
 
-    # IMU
-    imu_path = os.path.join(session_dir, "imu.csv")
-    if os.path.exists(imu_path) and os.path.getsize(imu_path) > 100:
-        features.update(compute_imu_features(imu_path))
-
-    # PPG
-    ppg_path = os.path.join(session_dir, "ppg.csv")
-    if os.path.exists(ppg_path) and os.path.getsize(ppg_path) > 100:
-        features.update(compute_ppg_features(ppg_path))
-
-    # GSR
-    gsr_path = os.path.join(session_dir, "gsr.csv")
-    if os.path.exists(gsr_path) and os.path.getsize(gsr_path) > 100:
-        features.update(compute_gsr_features(gsr_path))
-
-    # Temperature
-    temp_path = os.path.join(session_dir, "temp.csv")
-    if os.path.exists(temp_path) and os.path.getsize(temp_path) > 100:
-        features.update(compute_temp_features(temp_path))
-
-    # TODO: Re-enable when microphone hardware is ready
-    # mic_path = os.path.join(session_dir, "mic.csv")
-    # if os.path.exists(mic_path) and os.path.getsize(mic_path) > 100:
-    #     features.update(compute_mic_features(mic_path))
-
-    # ── Event features (light cue responses) ─────────────────────
-    # Load sensor DataFrames for event detection
-    imu_df = None
-    imu_path = os.path.join(session_dir, "imu.csv")
-    if os.path.exists(imu_path) and os.path.getsize(imu_path) > 100:
-        try:
-            imu_df = pd.read_csv(imu_path)
-        except Exception:
-            pass
-
-    gsr_df = None
-    gsr_path = os.path.join(session_dir, "gsr.csv")
-    if os.path.exists(gsr_path) and os.path.getsize(gsr_path) > 100:
-        try:
-            gsr_df = pd.read_csv(gsr_path)
-        except Exception:
-            pass
-
-    ppg_df = None
-    ppg_path = os.path.join(session_dir, "ppg.csv")
-    if os.path.exists(ppg_path) and os.path.getsize(ppg_path) > 100:
-        try:
-            ppg_df = pd.read_csv(ppg_path)
-        except Exception:
-            pass
-
-    # Generate event_responses.csv and compute session-level aggregates
-    evt_output_dir = os.path.join(os.path.dirname(session_dir), "..", "output", session_id)
-    evt_path = process_cues(
-        session_dir=session_dir,
-        output_dir=evt_output_dir,
+    context_30s = build_passive_windows(
+        session_id=session_id,
+        imu_df=imu_df,
         ppg_df=ppg_df,
         gsr_df=gsr_df,
+        temp_df=temp_df,
+        window_s=PASSIVE_WINDOW_S,
+        index_col="window_idx",
+    )
+    context_60s = build_passive_windows(
+        session_id=session_id,
         imu_df=imu_df,
+        ppg_df=ppg_df,
+        gsr_df=gsr_df,
+        temp_df=temp_df,
+        window_s=LEGACY_WINDOW_S,
+        index_col="minute_idx",
     )
 
-    if evt_path and os.path.exists(evt_path):
-        try:
-            event_df = pd.read_csv(evt_path)
-            evt_features = compute_modality_features(event_df)
-            # Prefix all event features with evt_
-            for k, v in evt_features.items():
-                features[f"evt_{k}"] = v
-        except Exception as e:
-            print(f"  WARN: Event feature extraction failed: {e}")
-    else:
-        # No cue data — still add empty event features
-        evt_features = compute_modality_features(pd.DataFrame())
-        for k, v in evt_features.items():
-            features[f"evt_{k}"] = v
+    process_cues(
+        session_dir=session_dir,
+        output_dir=output_session_dir,
+        ppg_df=ppg_df if not ppg_df.empty else None,
+        gsr_df=gsr_df if not gsr_df.empty else None,
+        imu_df=imu_df if not imu_df.empty else None,
+    )
 
-    return features
+    return context_30s, context_60s
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Extract features from raw sensor CSVs")
+    ap = argparse.ArgumentParser(description="Extract passive context windows from raw sensor CSVs")
     ap.add_argument("--sessions_dir", required=True, help="Path to raw sessions directory")
-    ap.add_argument("--output_dir", required=True, help="Where to write context_60s.csv per session")
+    ap.add_argument(
+        "--output_dir",
+        required=True,
+        help="Where to write context_30s.csv and context_60s.csv per session",
+    )
     ap.add_argument("--labels_csv", required=True, help="Path to labels.csv (only process listed sessions)")
     args = ap.parse_args()
 
@@ -289,26 +284,28 @@ def main():
             print(f"  SKIP {sid}: directory not found")
             continue
 
-        features = process_session(session_dir, sid)
-        n_features = len(features) - 1  # exclude session_id
-        if n_features < 3:
-            print(f"  SKIP {sid}: only {n_features} features extracted")
-            continue
-
-        # Write as a single-row context_60s.csv (whole session = one window)
         out_dir = os.path.join(args.output_dir, sid)
         os.makedirs(out_dir, exist_ok=True)
-        out_path = os.path.join(out_dir, "context_60s.csv")
 
-        df = pd.DataFrame([features])
-        df.to_csv(out_path, index=False)
-        print(f"  OK  {sid}: {n_features} features -> {out_path}")
+        context_30s, context_60s = process_session(session_dir, sid, out_dir)
+        if context_30s.empty:
+            print(f"  SKIP {sid}: no passive windows extracted")
+            continue
 
-    print("\nDone. Now run train_predictor.py:")
-    print(f"  python -m analysis.scripts.train_predictor \\")
+        out_30s = os.path.join(out_dir, "context_30s.csv")
+        context_30s.to_csv(out_30s, index=False)
+        print(f"  OK  {sid}: {len(context_30s)} passive 30s windows -> {out_30s}")
+
+        if not context_60s.empty:
+            out_60s = os.path.join(out_dir, "context_60s.csv")
+            context_60s.to_csv(out_60s, index=False)
+            print(f"      wrote {len(context_60s)} legacy 60s windows -> {out_60s}")
+
+    print("\nDone. Train the predictor with:")
+    print("  python -m analysis.scripts.train_predictor \\")
     print(f"    --data_dir {args.output_dir} \\")
     print(f"    --labels_csv {args.labels_csv} \\")
-    print(f"    --output_model_dir ./models")
+    print("    --output_model_dir ./models")
 
 
 if __name__ == "__main__":

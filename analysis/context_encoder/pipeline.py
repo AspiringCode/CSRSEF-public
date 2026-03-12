@@ -1,10 +1,10 @@
 """
-pipeline.py. 
-Last edited: 2026-02-28
+pipeline.py.
+Last edited: 2026-03-11
 Brief overview: Core pipeline for multimodal context feature extraction.
 Summary: This file defines the ContextPipeline, which orchestrates the loading, synchronized temporal slicing, 
 and inference of video, audio, IMU, and physiological data to produce aggregated environmental labels and 10-second
- and 60-second semantic embeddings for predicting cognitive scores.
+ and 30-second semantic embeddings for predicting cognitive scores while retaining a 60-second compatibility export.
 """
 import os
 import json
@@ -255,7 +255,7 @@ class ContextPipeline:
                 with open(os.path.join(debug_dir, f"stats_{int(t_start*1000)}.json"), 'w') as f:
                     json.dump(stats, f)
 
-        # 4. Aggregate to 60s
+        # 4. Aggregate to session context windows
         df_sub = pd.DataFrame(sub_results)
         if not df_sub.empty:
             # Handle embedding column serialization
@@ -279,8 +279,21 @@ class ContextPipeline:
             df_compat.to_csv(out_2s_path, index=False)
             print(f"Saved {out_2s_path} (Backward Compat)")
 
-            # Aggregate
-            self.aggregate_60s_robust(df_sub, session_dir)
+            # Canonical passive input for the GRU plus 60s compatibility output.
+            self.aggregate_context_robust(
+                df_sub=df_sub,
+                session_dir=session_dir,
+                window_s=float(self.config.agg_len_s),
+                out_name="context_30s.csv",
+                index_col="window_idx",
+            )
+            self.aggregate_context_robust(
+                df_sub=df_sub,
+                session_dir=session_dir,
+                window_s=float(self.config.compat_agg_len_s),
+                out_name="context_60s.csv",
+                index_col="minute_idx",
+            )
         else:
             print("No subwindows processed.")
 
@@ -291,7 +304,7 @@ class ContextPipeline:
                 session_dir=session_dir,
                 context_dir=table_out_dir,
                 output_dir=table_out_dir,
-                window_s=int(self.config.agg_len_s),
+                window_s=int(self.config.compat_agg_len_s),
                 gsr_ref_ohms=None,
             )
             print(f"Saved {b4_path}")
@@ -331,12 +344,12 @@ class ContextPipeline:
         os.makedirs(path, exist_ok=True)
         return path
 
-    def aggregate_60s_robust(self, df_sub, session_dir):
-        # Add 'minute' column
-        df_sub['minute'] = (df_sub['t_start_ms'] / 1000 / 60).astype(int)
-        
-        rows_60s = []
-        for minute, group in df_sub.groupby('minute'):
+    def aggregate_context_robust(self, df_sub, session_dir, window_s: float, out_name: str, index_col: str):
+        df_agg = df_sub.copy()
+        df_agg[index_col] = (df_agg['t_start_ms'] / 1000 / window_s).astype(int)
+
+        rows = []
+        for window_idx, group in df_agg.groupby(index_col):
             # 1. Mode Labels + Confidence
             # Environment
             env_counts = group['env_label'].value_counts(normalize=True)
@@ -382,9 +395,13 @@ class ContextPipeline:
                 embs = np.stack(group['e_ctx_str'].apply(json.loads).values)
             mean_emb = np.mean(embs, axis=0)
             
-            # 4. Construct Legacy Tag (for research_tables.py)
+            window_start_ms = int(window_idx * window_s * 1000)
+            window_end_ms = int((window_idx + 1) * window_s * 1000)
+
             row = {
-                "minute_idx": minute,
+                index_col: int(window_idx),
+                "window_start_ms": window_start_ms,
+                "window_end_ms": window_end_ms,
                 
                 # Uncertainty / Phase 1.1 Fields
                 "env_mode": env_mode,
@@ -417,9 +434,9 @@ class ContextPipeline:
                 
                 "embedding_summary": json.dumps(list(mean_emb))
             }
-            rows_60s.append(row)
-            
-        df_60s = pd.DataFrame(rows_60s)
-        out_60s_path = os.path.join(self.session_output_dir(session_dir), "context_60s.csv")
-        df_60s.to_csv(out_60s_path, index=False)
-        print(f"Saved {out_60s_path} (60s Agg)")
+            rows.append(row)
+
+        df_out = pd.DataFrame(rows).sort_values(index_col).reset_index(drop=True)
+        out_path = os.path.join(self.session_output_dir(session_dir), out_name)
+        df_out.to_csv(out_path, index=False)
+        print(f"Saved {out_path} ({int(window_s)}s Agg)")

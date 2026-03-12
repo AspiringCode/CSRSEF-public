@@ -1,94 +1,73 @@
 """
-cognitive_predictor.py. Last edited: 2026-03-01
-Two-model cognitive prediction: XGBoost-Passive + XGBoost-Event + Heuristic confidence.
+cognitive_predictor.py. Last edited: 2026-03-11
+Two-model cognitive prediction: GRU-passive sequences + XGBoost-event aggregates + heuristic confidence.
 
 Architecture:
-  1. HeuristicPredictor: Literature-derived weights (H1-H7), works Day 1
-  2. PassivePredictor: XGBoost on session-level passive features (IMU, PPG, GSR, temp, CLIP/CLAP)
-  3. EventXGBPredictor: XGBoost on session-level event features (light cue responses)
-  4. StackedPredictor: α·passive + (1-α)·event, heuristics as confidence modifier ONLY
+  1. HeuristicPredictor: literature-derived rules (H1-H7), works without training
+  2. PassivePredictor: GRU on ordered passive context windows
+  3. EventXGBPredictor: XGBoost on session-level cue-response aggregates
+  4. StackedPredictor: alpha * passive + (1 - alpha) * event, heuristics as confidence modifier only
 
-Target: ExpressO MoCA score (0-100).
+Target: ExpressO MoCA score (0-100)
   - 70+ = Normal
   - 40-69 = MCI range
   - <40 = Concern
-
-Note on heuristic philosophy:
-  Physio signals (HR, GSR, Blink) are used as STATE MODIFIERS
-  (confidence adjusters), NOT as direct cognition scalers.
-  This avoids confounds from caffeine, fitness, and medication.
 """
 
 import os
+import json
+from typing import Tuple
+from dataclasses import dataclass
+
 import numpy as np
-from typing import Optional, Dict, Tuple
-from dataclasses import dataclass, field
+import torch
+import torch.nn as nn
+from torch.nn.utils.rnn import pack_padded_sequence
 
 
 @dataclass
 class PredictionResult:
     """Output of the cognitive predictor."""
-    expresso_score: float           # 0-100
-    confidence: float               # 0-1 (how much to trust this prediction)
-    heuristics_fired: list          # Which H1-H7 rules activated
-    quality_flags: dict             # Quality issues from this session
-    explanation: str                # Human-readable "why" diagnostic
+
+    expresso_score: float
+    confidence: float
+    heuristics_fired: list
+    quality_flags: dict
+    explanation: str
 
 
-# ── Heuristic Predictor (Literature-Derived) ─────────────────────
-
+# Heuristic predictor ---------------------------------------------------------
 
 class HeuristicPredictor:
     """
     Implements heuristics H1-H7.
-    These are "soft nudges" on a logit scale, not hard score adjustments.
 
     Philosophy:
       - Start from a neutral prior (ExpressO 75 = healthy baseline)
       - Each heuristic adjusts the score up or down
-      - Quality issues reduce CONFIDENCE, not the score itself
+      - Quality issues reduce confidence, not score
     """
 
-    BASELINE_SCORE = 75.0  # Healthy adult baseline
+    BASELINE_SCORE = 75.0
     MIN_SCORE = 0.0
     MAX_SCORE = 100.0
 
     def predict(self, features: dict) -> PredictionResult:
-        """
-        Args:
-            features: Dict containing at minimum:
-                Passive: mean_hr, mean_gsr, mean_blink_rate, mean_acc_var,
-                         mean_p_speech, locomotion_conf, head_jitter,
-                         gait_stability_var, env_entropy, act_entropy
-                Event: delta_hr_bpm, habituation_index, head_response_deg_s
-                Quality: audio_clipped, camera_blocked, imu_dropout, etc.
-        """
         score = self.BASELINE_SCORE
         confidence = 1.0
         fired = []
 
-        # ─── H1: Dual-task interference ─────────────────────
-        # If locomotion AND speech are both present, that's higher cognitive load.
-        # In cognitively impaired participants, performance degrades under dual-task.
         loco = features.get("locomotion_conf", 0.0)
         speech = features.get("mean_p_speech", 0.0)
         if loco > 0.3 and speech > 0.35:
-            # Dual-task detected. Mild risk nudge.
             score -= 3.0
             fired.append("H1: Dual-task (walking+speaking)")
 
-        # ─── H2: Instability-under-load ─────────────────────
-        # If gait stability WORSENS during dual-task contexts,
-        # this is the #1 dual-task conversion marker in literature.
         gait_var = features.get("gait_stability_var", 0.0)
         if loco > 0.3 and speech > 0.35 and gait_var > 0.5:
-            # Gait became unstable while talking + walking
             score -= 5.0
             fired.append("H2: Gait instability under dual-task load")
 
-        # ─── H3: Output-per-time (prompted task only) ───────
-        # During prompted tasks, low output rate = word-finding difficulty.
-        # Only fires during known "task" windows (if flagged).
         is_prompted = features.get("is_prompted_task", False)
         if is_prompted:
             ss_ratio = features.get("speech_silence_ratio", 1.0)
@@ -96,59 +75,46 @@ class HeuristicPredictor:
                 score -= 4.0
                 fired.append("H3: Low verbal output during prompted task")
 
-        # ─── H4: Uncertainty gate ────────────────────────────
-        # Bad sensor data or mixed context → reduce confidence, NOT score.
         env_entropy = features.get("env_entropy", 0.0)
         act_entropy = features.get("act_entropy", 0.0)
-        quality_issues = sum([
-            features.get("audio_clipped", False),
-            features.get("camera_blocked", False),
-            features.get("imu_dropout", False),
-            features.get("physio_artifact", False),
-        ])
+        quality_issues = sum(
+            [
+                features.get("audio_clipped", False),
+                features.get("camera_blocked", False),
+                features.get("imu_dropout", False),
+                features.get("physio_artifact", False),
+            ]
+        )
 
         if env_entropy > 1.0 or act_entropy > 1.0:
             confidence *= 0.7
-            fired.append("H4: High context entropy → reduced confidence")
+            fired.append("H4: High context entropy -> reduced confidence")
         if quality_issues > 0:
             confidence *= max(0.3, 1.0 - quality_issues * 0.15)
-            fired.append(f"H4: {quality_issues} quality issue(s) → reduced confidence")
+            fired.append(f"H4: {quality_issues} quality issue(s) -> reduced confidence")
 
-        # ─── H5: Cue-response consistency ────────────────────
-        # Erratic cue responses reduce confidence.
-        # Reasonable habituation (negative slope) is normal.
         habituation = features.get("habituation_index", None)
         if habituation is not None:
             if habituation > 0.1:
-                # Sensitization instead of habituation → unstable arousal
                 confidence *= 0.8
-                fired.append("H5: Sensitization (no habituation) → reduced confidence")
+                fired.append("H5: Sensitization (no habituation) -> reduced confidence")
             elif habituation < -0.5:
-                # Very rapid habituation → possibly disengaged
                 confidence *= 0.9
-                fired.append("H5: Rapid habituation → mildly reduced confidence")
+                fired.append("H5: Rapid habituation -> mildly reduced confidence")
 
-        # ─── H6: Blink rate extremes ─────────────────────────
-        # Extreme blink rate modifies confidence, not score.
         blink = features.get("mean_blink_rate", 15.0)
-        if blink > 0:  # Only if we actually have blink data
-            if blink < 8 or blink > 40:
-                confidence *= 0.85
-                fired.append(f"H6: Blink rate extreme ({blink:.0f}/min) → reduced confidence")
+        if blink > 0 and (blink < 8 or blink > 40):
+            confidence *= 0.85
+            fired.append(f"H6: Blink rate extreme ({blink:.0f}/min) -> reduced confidence")
 
-        # ─── H7: Loud noisy outdoor navigation ───────────────
-        # Environmental challenge → small score nudge (weak).
         noise_loud_pct = features.get("noise_loud_pct", 0.0)
         mean_p_indoor = features.get("mean_p_indoor", 0.5)
         if noise_loud_pct > 0.5 and mean_p_indoor < 0.3 and loco > 0.3:
             score -= 1.5
-            fired.append("H7: Noisy outdoor locomotion → mild load increase")
+            fired.append("H7: Noisy outdoor locomotion -> mild load increase")
 
-        # Clamp
         score = max(self.MIN_SCORE, min(self.MAX_SCORE, score))
         confidence = max(0.1, min(1.0, confidence))
-
-        # Build explanation
         if not fired:
             explanation = "No heuristic rules fired. Score reflects healthy baseline."
         else:
@@ -168,113 +134,185 @@ class HeuristicPredictor:
         )
 
 
-# ── ML Predictors ────────────────────────────────────────────────
+# ML predictors ---------------------------------------------------------------
+
+class PassiveGRU(nn.Module):
+    def __init__(self, input_size, hidden_size=64, num_layers=1, dropout=0.3):
+        super().__init__()
+        self.gru = nn.GRU(
+            input_size=input_size,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            batch_first=True,
+            dropout=dropout if num_layers > 1 else 0.0,
+        )
+        self.dropout = nn.Dropout(dropout)
+        self.head = nn.Linear(hidden_size, 1)
+
+    def forward(self, x, lengths=None):
+        if lengths is not None:
+            packed = pack_padded_sequence(
+                x,
+                lengths.detach().cpu(),
+                batch_first=True,
+                enforce_sorted=False,
+            )
+            _, h_n = self.gru(packed)
+        else:
+            _, h_n = self.gru(x)
+        return self.head(self.dropout(h_n[-1])).squeeze(-1)
 
 
 class PassivePredictor:
     """
-    XGBoost model on session-level passive aggregates.
-    Trains on: IMU, PPG, GSR, temp, CLIP/CLAP features (no mic, no event).
-    Predicts: ExpressO score (0-100).
+    GRU model on session-level passive sequences.
+    Expects a passive sequence with shape (num_windows, num_features).
     """
 
-    def __init__(self, model_path: str = None, features_path: str = None):
+    def __init__(self, model_path: str = None, config_path: str = None, features_path: str = None):
         self.model = None
         self.feature_names = []
-        self.model_path = model_path
+        self.norm_mean = None
+        self.norm_std = None
+        self.prediction_history = []
         if model_path:
-            self._load(model_path, features_path)
+            self._load(model_path, config_path, features_path)
 
-    def _load(self, model_path: str, features_path: str = None):
-        try:
-            import joblib
-            self.model = joblib.load(model_path)
-            print(f"Loaded PassivePredictor from {model_path}")
-        except Exception as e:
-            print(f"PassivePredictor not loaded: {e}")
-            self.model = None
-
+    def _load(self, model_path: str, config_path: str = None, features_path: str = None):
+        if config_path is None:
+            config_path = model_path.replace(".pt", "_config.json")
         if features_path is None:
-            features_path = model_path.replace(".joblib", "_features.txt")
+            features_path = model_path.replace(".pt", "_features.txt")
+
+        try:
+            with open(config_path, encoding="utf-8") as handle:
+                config = json.load(handle)
+        except Exception as exc:
+            print(f"PassivePredictor config not loaded: {exc}")
+            return
+
         if os.path.exists(features_path):
-            with open(features_path) as f:
-                self.feature_names = [line.strip() for line in f if line.strip()]
+            with open(features_path, encoding="utf-8") as handle:
+                self.feature_names = [line.strip() for line in handle if line.strip()]
+        else:
+            self.feature_names = [f"feature_{idx}" for idx in range(int(config["input_size"]))]
+
+        self.norm_mean = np.asarray(config.get("normalization_mean", []), dtype=np.float32)
+        self.norm_std = np.asarray(config.get("normalization_std", []), dtype=np.float32)
+
+        self.model = PassiveGRU(
+            input_size=int(config["input_size"]),
+            hidden_size=int(config.get("hidden_size", 64)),
+            num_layers=int(config.get("num_layers", 1)),
+            dropout=float(config.get("dropout", 0.3)),
+        )
+
+        try:
+            state_dict = torch.load(model_path, map_location="cpu")
+            self.model.load_state_dict(state_dict)
+            self.model.eval()
+            print(f"Loaded PassivePredictor from {model_path}")
+        except Exception as exc:
+            print(f"PassivePredictor not loaded: {exc}")
+            self.model = None
 
     def is_trained(self) -> bool:
         return self.model is not None
 
-    def predict(self, features: dict) -> Tuple[float, float]:
-        """
-        Predict from a feature dict.
-        Returns (predicted_score, confidence).
-        """
+    def _prepare_sequence(self, passive_sequence) -> np.ndarray:
+        sequence = np.asarray(passive_sequence, dtype=np.float32)
+        if sequence.ndim != 2:
+            return None
+        if not self.feature_names:
+            return None
+        if sequence.shape[1] != len(self.feature_names):
+            return None
+        if self.norm_mean is None or self.norm_std is None:
+            return sequence
+
+        safe_std = np.where(self.norm_std < 1e-8, 1.0, self.norm_std)
+        normalized = (sequence - self.norm_mean) / safe_std
+        normalized[:, self.norm_std < 1e-8] = 0.0
+        return normalized.astype(np.float32)
+
+    def predict(self, passive_sequence) -> Tuple[float, float]:
         if not self.is_trained():
             return 0.0, 0.0
 
-        arr = np.array([features.get(f, 0.0) for f in self.feature_names],
-                       dtype=np.float64).reshape(1, -1)
-        pred = float(self.model.predict(arr)[0])
-        return max(0, min(100, pred)), 0.8
+        sequence = self._prepare_sequence(passive_sequence)
+        if sequence is None or sequence.shape[0] == 0:
+            return 0.0, 0.0
+
+        seq_tensor = torch.tensor(sequence, dtype=torch.float32).unsqueeze(0)
+        lengths = torch.tensor([sequence.shape[0]], dtype=torch.long)
+
+        with torch.no_grad():
+            pred = float(self.model(seq_tensor, lengths).item())
+
+        pred = max(0.0, min(100.0, pred))
+        self.prediction_history.append(pred)
+        recent = self.prediction_history[-5:]
+        if len(recent) >= 2:
+            confidence = 1.0 - (float(np.std(recent)) / 10.0)
+            confidence = max(0.3, min(1.0, confidence))
+        else:
+            confidence = 1.0
+
+        return pred, confidence
 
 
 class EventXGBPredictor:
     """
     XGBoost model on session-level event/cue-response aggregates.
-    Trains on: light cue response features (jitter, GSR, head movement, habituation).
-    Predicts: ExpressO score (0-100).
+    Predicts ExpressO score from cue-response features.
     """
 
     def __init__(self, model_path: str = None, features_path: str = None):
         self.model = None
         self.feature_names = []
-        self.model_path = model_path
         if model_path:
             self._load(model_path, features_path)
 
     def _load(self, model_path: str, features_path: str = None):
         try:
             import joblib
+
             self.model = joblib.load(model_path)
             print(f"Loaded EventXGBPredictor from {model_path}")
-        except Exception as e:
-            print(f"EventXGBPredictor not loaded: {e}")
+        except Exception as exc:
+            print(f"EventXGBPredictor not loaded: {exc}")
             self.model = None
 
         if features_path is None:
             features_path = model_path.replace(".joblib", "_features.txt")
         if os.path.exists(features_path):
-            with open(features_path) as f:
-                self.feature_names = [line.strip() for line in f if line.strip()]
+            with open(features_path, encoding="utf-8") as handle:
+                self.feature_names = [line.strip() for line in handle if line.strip()]
 
     def is_trained(self) -> bool:
         return self.model is not None
 
     def predict(self, features: dict) -> Tuple[float, float]:
-        """
-        Predict from a feature dict.
-        Returns (predicted_score, confidence).
-        """
         if not self.is_trained():
             return 0.0, 0.0
 
-        arr = np.array([features.get(f, 0.0) for f in self.feature_names],
-                       dtype=np.float64).reshape(1, -1)
+        arr = np.array([features.get(name, 0.0) for name in self.feature_names], dtype=np.float64).reshape(1, -1)
         pred = float(self.model.predict(arr)[0])
-        return max(0, min(100, pred)), 0.8
+        return max(0.0, min(100.0, pred)), 0.8
 
 
-# ── Stacked Predictor (Final combiner) ───────────────────────────
+# Stacked predictor -----------------------------------------------------------
 
 class StackedPredictor:
     """
-    Combines Passive + Event XGBoost predictions with heuristic confidence.
+    Combines passive GRU and event XGBoost predictions with heuristic confidence.
 
     When ML models are loaded:
-      final_score = α · passive_score + (1-α) · event_score
-      Heuristics modify CONFIDENCE only (no score changes).
+      final_score = alpha * passive_score + (1 - alpha) * event_score
+      heuristics modify confidence only
 
-    When no ML models are loaded:
-      Falls back to heuristic-only mode.
+    When no usable ML path is available:
+      falls back to heuristic-only mode
     """
 
     def __init__(
@@ -290,58 +328,57 @@ class StackedPredictor:
 
     @staticmethod
     def _load_alpha(path: str) -> float:
-        """Load blend weight α from file. Defaults to 1.0 (passive-only)."""
         if path and os.path.exists(path):
             try:
-                with open(path) as f:
-                    return float(f.read().strip())
+                with open(path, encoding="utf-8") as handle:
+                    return float(handle.read().strip())
             except Exception:
                 pass
         return 1.0
 
     def predict(self, features: dict) -> PredictionResult:
-        """
-        Full prediction pipeline.
-
-        Args:
-            features: Combined dict of passive + event + quality features.
-        """
-        # Always run heuristic (for confidence modifiers)
         h_result = self.heuristic.predict(features)
 
-        has_passive = self.passive.is_trained()
-        has_event = self.event.is_trained()
+        passive_sequence = features.get("passive_sequence")
+        passive_ready = self.passive.is_trained() and passive_sequence is not None
+        event_ready = self.event.is_trained()
 
-        if not has_passive and not has_event:
-            # No ML models → heuristic-only fallback
+        if not passive_ready and not event_ready:
             return h_result
 
-        # ML models available → compute blended score
-        if has_passive and has_event:
-            p_score, p_conf = self.passive.predict(features)
-            e_score, e_conf = self.event.predict(features)
-            final_score = self.alpha * p_score + (1 - self.alpha) * e_score
-            ml_conf = min(p_conf, e_conf)
-        elif has_passive:
-            p_score, p_conf = self.passive.predict(features)
-            final_score = p_score
-            ml_conf = p_conf
+        passive_score = None
+        passive_conf = 0.0
+        if passive_ready:
+            passive_score, passive_conf = self.passive.predict(passive_sequence)
+            if passive_conf <= 0.0:
+                passive_score = None
+                passive_ready = False
+
+        if event_ready:
+            event_score, event_conf = self.event.predict(features)
         else:
-            e_score, e_conf = self.event.predict(features)
-            final_score = e_score
-            ml_conf = e_conf
+            event_score, event_conf = None, 0.0
 
-        # Heuristics modify CONFIDENCE only when ML models are available
+        if passive_ready and event_ready:
+            final_score = self.alpha * passive_score + (1.0 - self.alpha) * event_score
+            ml_conf = min(passive_conf, event_conf)
+        elif passive_ready:
+            final_score = passive_score
+            ml_conf = passive_conf
+        elif event_ready:
+            final_score = event_score
+            ml_conf = event_conf
+        else:
+            return h_result
+
         final_conf = ml_conf * h_result.confidence
-
         return PredictionResult(
-            expresso_score=round(max(0, min(100, final_score)), 1),
+            expresso_score=round(max(0.0, min(100.0, final_score)), 1),
             confidence=round(max(0.1, min(1.0, final_conf)), 3),
             heuristics_fired=h_result.heuristics_fired,
             quality_flags=h_result.quality_flags,
             explanation=(
                 h_result.explanation
-                + f" | ML models: passive={has_passive}, event={has_event}"
-                + f", α={self.alpha:.3f}"
+                + f" | ML models: passive={passive_ready}, event={event_ready}, alpha={self.alpha:.3f}"
             ),
         )

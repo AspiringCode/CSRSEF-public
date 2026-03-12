@@ -2,3 +2,4 @@ testdata
 **/__pycache__/
 *.pyc
 results
+all_code.txt
