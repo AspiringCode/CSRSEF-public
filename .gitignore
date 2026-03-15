@@ -3,3 +3,5 @@ testdata
 *.pyc
 results
 all_code.txt
+testdata/logs
+testdata/raw
