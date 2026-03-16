@@ -24,6 +24,30 @@ import torch
 import torch.nn as nn
 from torch.nn.utils.rnn import pack_padded_sequence
 
+MASK_PREFIX = "mask__"
+PASSIVE_SOURCE_FLAGS = {
+    "src__context_30s",
+    "src__context_60s",
+    "src__has_multimodal_context",
+    "src__has_sensor_summary",
+}
+MULTIMODAL_SIGNATURE_COLS = {
+    "env_conf",
+    "env_entropy",
+    "social_conf",
+    "mean_p_indoor",
+    "mean_p_speech",
+    "act_still_pct",
+    "noise_loud_pct",
+}
+SENSOR_SIGNATURE_COLS = {
+    "mean_accel_mag",
+    "mean_gyro_mag",
+    "mean_ir",
+    "mean_gsr_volts",
+    "mean_temp_ambient",
+}
+
 
 @dataclass
 class PredictionResult:
@@ -219,6 +243,39 @@ class PassivePredictor:
     def is_trained(self) -> bool:
         return self.model is not None
 
+    @staticmethod
+    def _infer_source_flags(raw_feature_names: list, context_source: str = None) -> dict:
+        raw_cols = set(raw_feature_names)
+        return {
+            "src__context_30s": float(context_source == "context_30s.csv"),
+            "src__context_60s": float(context_source == "context_60s.csv"),
+            "src__has_multimodal_context": float(bool(raw_cols & MULTIMODAL_SIGNATURE_COLS)),
+            "src__has_sensor_summary": float(bool(raw_cols & SENSOR_SIGNATURE_COLS)),
+        }
+
+    def _expand_raw_sequence(self, sequence: np.ndarray, raw_feature_names: list, context_source: str = None) -> np.ndarray:
+        if sequence.ndim != 2 or len(raw_feature_names) != sequence.shape[1]:
+            return None
+
+        raw_idx = {name: idx for idx, name in enumerate(raw_feature_names)}
+        source_flags = self._infer_source_flags(raw_feature_names, context_source=context_source)
+        expanded = np.zeros((sequence.shape[0], len(self.feature_names)), dtype=np.float32)
+
+        for col_idx, expected_name in enumerate(self.feature_names):
+            if expected_name in raw_idx:
+                vals = sequence[:, raw_idx[expected_name]]
+                vals = np.where(np.isfinite(vals), vals, 0.0)
+                expanded[:, col_idx] = vals.astype(np.float32)
+            elif expected_name.startswith(MASK_PREFIX):
+                base_name = expected_name[len(MASK_PREFIX):]
+                if base_name in raw_idx:
+                    vals = sequence[:, raw_idx[base_name]]
+                    expanded[:, col_idx] = np.isfinite(vals).astype(np.float32)
+            elif expected_name in PASSIVE_SOURCE_FLAGS:
+                expanded[:, col_idx] = np.float32(source_flags.get(expected_name, 0.0))
+
+        return expanded
+
     def _prepare_sequence(self, passive_sequence) -> np.ndarray:
         sequence = np.asarray(passive_sequence, dtype=np.float32)
         if sequence.ndim != 2:
@@ -239,7 +296,18 @@ class PassivePredictor:
         if not self.is_trained():
             return 0.0, 0.0
 
-        sequence = self._prepare_sequence(passive_sequence)
+        context_source = None
+        raw_feature_names = None
+        if isinstance(passive_sequence, dict):
+            context_source = passive_sequence.get("passive_context_source")
+            raw_feature_names = passive_sequence.get("passive_feature_names")
+            passive_sequence = passive_sequence.get("passive_sequence")
+
+        sequence = np.asarray(passive_sequence, dtype=np.float32)
+        if raw_feature_names is not None and sequence.ndim == 2 and sequence.shape[1] != len(self.feature_names):
+            sequence = self._expand_raw_sequence(sequence, list(raw_feature_names), context_source=context_source)
+
+        sequence = self._prepare_sequence(sequence)
         if sequence is None or sequence.shape[0] == 0:
             return 0.0, 0.0
 
@@ -340,6 +408,14 @@ class StackedPredictor:
         h_result = self.heuristic.predict(features)
 
         passive_sequence = features.get("passive_sequence")
+        if passive_sequence is not None and (
+            "passive_feature_names" in features or "passive_context_source" in features
+        ):
+            passive_sequence = {
+                "passive_sequence": passive_sequence,
+                "passive_feature_names": features.get("passive_feature_names"),
+                "passive_context_source": features.get("passive_context_source"),
+            }
         passive_ready = self.passive.is_trained() and passive_sequence is not None
         event_ready = self.event.is_trained()
 

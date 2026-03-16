@@ -345,6 +345,11 @@ class ContextPipeline:
         return path
 
     def aggregate_context_robust(self, df_sub, session_dir, window_s: float, out_name: str, index_col: str):
+        aggregate_context_from_subwindows(df_sub, self.session_output_dir(session_dir), window_s, out_name, index_col)
+
+
+def aggregate_context_from_subwindows(df_sub, output_dir: str, window_s: float, out_name: str, index_col: str):
+        os.makedirs(output_dir, exist_ok=True)
         df_agg = df_sub.copy()
         df_agg[index_col] = (df_agg['t_start_ms'] / 1000 / window_s).astype(int)
 
@@ -437,6 +442,6 @@ class ContextPipeline:
             rows.append(row)
 
         df_out = pd.DataFrame(rows).sort_values(index_col).reset_index(drop=True)
-        out_path = os.path.join(self.session_output_dir(session_dir), out_name)
+        out_path = os.path.join(output_dir, out_name)
         df_out.to_csv(out_path, index=False)
         print(f"Saved {out_path} ({int(window_s)}s Agg)")

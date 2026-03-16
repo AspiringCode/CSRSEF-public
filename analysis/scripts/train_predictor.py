@@ -79,6 +79,30 @@ ORDERING_COLS = {
     "t_end_ms",
 }
 
+MASK_PREFIX = "mask__"
+PASSIVE_SOURCE_FLAGS = [
+    "src__context_30s",
+    "src__context_60s",
+    "src__has_multimodal_context",
+    "src__has_sensor_summary",
+]
+MULTIMODAL_SIGNATURE_COLS = {
+    "env_conf",
+    "env_entropy",
+    "social_conf",
+    "mean_p_indoor",
+    "mean_p_speech",
+    "act_still_pct",
+    "noise_loud_pct",
+}
+SENSOR_SIGNATURE_COLS = {
+    "mean_accel_mag",
+    "mean_gyro_mag",
+    "mean_ir",
+    "mean_gsr_volts",
+    "mean_temp_ambient",
+}
+
 
 # Model/training config -------------------------------------------------------
 
@@ -219,6 +243,16 @@ def _load_passive_context(session_dir: str) -> Tuple[pd.DataFrame, str]:
     return pd.DataFrame(), ""
 
 
+def _build_passive_source_flags(df: pd.DataFrame, context_source: str) -> dict:
+    cols = set(df.columns)
+    return {
+        "src__context_30s": float(context_source == "context_30s.csv"),
+        "src__context_60s": float(context_source == "context_60s.csv"),
+        "src__has_multimodal_context": float(bool(cols & MULTIMODAL_SIGNATURE_COLS)),
+        "src__has_sensor_summary": float(bool(cols & SENSOR_SIGNATURE_COLS)),
+    }
+
+
 def _select_passive_feature_cols(df: pd.DataFrame) -> List[str]:
     numeric_cols = list(df.select_dtypes(include=[np.number]).columns)
     return [
@@ -281,7 +315,7 @@ def load_training_data(data_dir: str, labels_path: str) -> Tuple[List[dict], Lis
     if missing:
         raise ValueError(f"Labels CSV missing columns: {missing}")
 
-    passive_feature_cols: List[str] = []
+    raw_passive_feature_cols: List[str] = []
     seen_passive_cols = set()
     temp_records: List[dict] = []
     event_rows: List[dict] = []
@@ -299,7 +333,7 @@ def load_training_data(data_dir: str, labels_path: str) -> Tuple[List[dict], Lis
         context_cols = _select_passive_feature_cols(context_df)
         for col in context_cols:
             if col not in seen_passive_cols:
-                passive_feature_cols.append(col)
+                raw_passive_feature_cols.append(col)
                 seen_passive_cols.add(col)
 
         event_features = _aggregate_event_features(session_dir)
@@ -323,18 +357,31 @@ def load_training_data(data_dir: str, labels_path: str) -> Tuple[List[dict], Lis
                 "label": float(row["expresso_score_0_100"]),
                 "context_df": context_df[context_cols].copy(),
                 "context_source": context_source,
+                "source_flags": _build_passive_source_flags(context_df, context_source),
             }
         )
 
     if not temp_records:
         raise ValueError("No valid sessions found in data_dir")
-    if not passive_feature_cols:
+    if not raw_passive_feature_cols:
         raise ValueError("No passive feature columns found in context windows")
+
+    passive_feature_cols = raw_passive_feature_cols + [f"{MASK_PREFIX}{col}" for col in raw_passive_feature_cols] + PASSIVE_SOURCE_FLAGS
 
     records: List[dict] = []
     for record in temp_records:
-        seq_df = record["context_df"].reindex(columns=passive_feature_cols)
-        seq_df = seq_df.replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        raw_df = record["context_df"].reindex(columns=raw_passive_feature_cols)
+        raw_df = raw_df.replace([np.inf, -np.inf], np.nan)
+        mask_df = raw_df.notna().astype(np.float32)
+        mask_df.columns = [f"{MASK_PREFIX}{col}" for col in raw_passive_feature_cols]
+        filled_raw_df = raw_df.fillna(0.0)
+
+        source_flag_df = pd.DataFrame(
+            {name: np.full(len(filled_raw_df), value, dtype=np.float32) for name, value in record["source_flags"].items()}
+        )
+
+        seq_df = pd.concat([filled_raw_df, mask_df, source_flag_df], axis=1)
+        seq_df = seq_df.reindex(columns=passive_feature_cols).fillna(0.0)
         sequence = seq_df.to_numpy(dtype=np.float32)
         records.append(
             {
@@ -345,6 +392,7 @@ def load_training_data(data_dir: str, labels_path: str) -> Tuple[List[dict], Lis
                 "label": record["label"],
                 "sequence": sequence,
                 "context_source": record["context_source"],
+                "raw_feature_names": raw_passive_feature_cols,
             }
         )
 

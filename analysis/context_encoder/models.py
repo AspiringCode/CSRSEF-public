@@ -1,15 +1,24 @@
+import os
+
 import torch
 import numpy as np
 from PIL import Image
-from transformers import CLIPProcessor, CLIPModel, AutoProcessor, AutoModel
+from transformers import CLIPProcessor, CLIPModel, AutoModel, ClapProcessor
 import torch.nn.functional as F
+
+
+def _offline_kwargs() -> dict:
+    offline = os.environ.get("HF_HUB_OFFLINE") == "1" or os.environ.get("TRANSFORMERS_OFFLINE") == "1"
+    return {"local_files_only": True} if offline else {}
+
 
 class VisionModel:
     def __init__(self, model_name="openai/clip-vit-base-patch32", device="cpu"):
         self.device = device
         print(f"Loading Vision Model: {model_name}...")
-        self.model = CLIPModel.from_pretrained(model_name).to(self.device).eval()
-        self.processor = CLIPProcessor.from_pretrained(model_name)
+        load_kwargs = _offline_kwargs()
+        self.model = CLIPModel.from_pretrained(model_name, **load_kwargs).to(self.device).eval()
+        self.processor = CLIPProcessor.from_pretrained(model_name, **load_kwargs)
         
         self.prompts = ["an indoor scene", "an outdoor scene"]
         inputs = self.processor(text=self.prompts, return_tensors="pt", padding=True)
@@ -65,8 +74,9 @@ class AudioModel:
     def __init__(self, model_name="laion/clap-htsat-unfused", device="cpu"):
         self.device = device
         print(f"Loading Audio Model: {model_name}...")
-        self.model = AutoModel.from_pretrained(model_name).to(self.device).eval()
-        self.processor = AutoProcessor.from_pretrained(model_name)
+        load_kwargs = _offline_kwargs()
+        self.model = AutoModel.from_pretrained(model_name, **load_kwargs).to(self.device).eval()
+        self.processor = ClapProcessor.from_pretrained(model_name, **load_kwargs)
         
         self.prompts = ["indoor soundscape", "outdoor soundscape"]
         inputs = self.processor(text=self.prompts, return_tensors="pt", padding=True)
