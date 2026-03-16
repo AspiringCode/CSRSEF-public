@@ -58,6 +58,23 @@ def _session_bounds(sensor_frames: list) -> tuple:
     return min(starts), max(ends)
 
 
+def _build_session_index(sessions_dir: str) -> dict:
+    """
+    Map session folder name -> full path, including nested participant folders.
+    A raw session is recognized by the presence of at least one expected sensor file.
+    """
+    expected = {"imu.csv", "ppg.csv", "gsr.csv", "temp.csv", "light_cues.csv"}
+    index = {}
+    for root, _, files in os.walk(sessions_dir):
+        if not files:
+            continue
+        if expected.isdisjoint(set(files)):
+            continue
+        session_id = os.path.basename(root)
+        index.setdefault(session_id, root)
+    return index
+
+
 def compute_imu_features(df: pd.DataFrame) -> dict:
     """Extract movement features from an IMU chunk."""
     if len(df) < 10:
@@ -275,11 +292,14 @@ def main():
 
     labels = pd.read_csv(args.labels_csv)
     session_ids = labels["session_id"].unique()
+    session_index = _build_session_index(args.sessions_dir)
 
     print(f"Processing {len(session_ids)} sessions from labels...")
 
     for sid in session_ids:
         session_dir = os.path.join(args.sessions_dir, sid)
+        if not os.path.isdir(session_dir):
+            session_dir = session_index.get(sid, "")
         if not os.path.isdir(session_dir):
             print(f"  SKIP {sid}: directory not found")
             continue

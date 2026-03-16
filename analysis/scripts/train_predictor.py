@@ -600,19 +600,21 @@ def compute_gradient_importances(model: PassiveGRU, records: List[dict], device:
     total_samples = 0
 
     model.eval()
-    for record in records:
-        sequence = record["sequence_norm"]
-        seq_tensor = torch.tensor(sequence, dtype=torch.float32, device=device).unsqueeze(0)
-        seq_tensor.requires_grad_(True)
-        lengths = torch.tensor([sequence.shape[0]], dtype=torch.long, device=device)
+    # cuDNN RNN backward doesn't work in eval mode, so disable cuDNN here
+    with torch.backends.cudnn.flags(enabled=False):
+        for record in records:
+            sequence = record["sequence_norm"]
+            seq_tensor = torch.tensor(sequence, dtype=torch.float32, device=device).unsqueeze(0)
+            seq_tensor.requires_grad_(True)
+            lengths = torch.tensor([sequence.shape[0]], dtype=torch.long, device=device)
 
-        model.zero_grad(set_to_none=True)
-        pred = model(seq_tensor, lengths)
-        pred.backward(torch.ones_like(pred))
+            model.zero_grad(set_to_none=True)
+            pred = model(seq_tensor, lengths)
+            pred.backward(torch.ones_like(pred))
 
-        grads = seq_tensor.grad[0, : sequence.shape[0]].detach().abs().mean(dim=0).cpu().numpy()
-        total_importance += grads
-        total_samples += 1
+            grads = seq_tensor.grad[0, : sequence.shape[0]].detach().abs().mean(dim=0).cpu().numpy()
+            total_importance += grads
+            total_samples += 1
 
     return total_importance, total_samples
 
