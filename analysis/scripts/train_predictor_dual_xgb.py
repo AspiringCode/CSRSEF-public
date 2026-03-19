@@ -18,11 +18,14 @@ import argparse
 import numpy as np
 import pandas as pd
 
+from analysis.scripts.passive_data_utils import (
+    aggregate_event_features as _aggregate_event_features,
+    load_context_df,
+    select_passive_feature_cols,
+    sort_context_df,
+)
 from analysis.scripts.train_predictor import (
     apply_participant_zscores,
-    _aggregate_event_features,
-    _select_passive_feature_cols,
-    _sort_context_df,
     select_event_features,
     _train_single_model,
 )
@@ -32,18 +35,6 @@ PASSIVE_MODEL_NAME = "passive_predictor_dualxgb"
 EVENT_MODEL_NAME = "event_predictor_dualxgb"
 BLEND_WEIGHT_NAME = "blend_weight_dualxgb.txt"
 LOOCV_RESULTS_NAME = "loocv_results_dualxgb.csv"
-
-
-def _load_context_df(session_dir: str) -> tuple[pd.DataFrame, str]:
-    preferred = [
-        ("context_30s.csv", "context_30s.csv"),
-        ("context_60s.csv", "context_60s.csv"),
-    ]
-    for filename, label in preferred:
-        path = os.path.join(session_dir, filename)
-        if os.path.exists(path):
-            return pd.read_csv(path), label
-    return pd.DataFrame(), ""
 
 
 def load_dual_xgb_data(data_dir: str, labels_path: str) -> tuple[pd.DataFrame, list, pd.DataFrame]:
@@ -61,13 +52,13 @@ def load_dual_xgb_data(data_dir: str, labels_path: str) -> tuple[pd.DataFrame, l
     for row in labels.to_dict("records"):
         session_id = row["session_id"]
         session_dir = os.path.join(data_dir, session_id)
-        context_df, context_source = _load_context_df(session_dir)
+        context_df, context_source = load_context_df(session_dir)
         if context_df.empty:
             print(f"Warning: No context_60s.csv/context_30s.csv for session {session_id}, skipping")
             continue
 
-        context_df = _sort_context_df(context_df)
-        context_cols = _select_passive_feature_cols(context_df)
+        context_df = sort_context_df(context_df)
+        context_cols = select_passive_feature_cols(context_df)
         for col in context_cols:
             if col not in seen_passive_cols:
                 passive_feature_cols.append(col)
@@ -164,8 +155,6 @@ def main() -> None:
     print(f"\nPassive session features ({len(passive_feature_cols)}): {passive_feature_cols}")
 
     event_feature_cols = select_event_features(event_df.columns.tolist(), event_df) if not event_df.empty else []
-    if event_feature_cols:
-        event_df = apply_participant_zscores(event_df, event_feature_cols)
     print(f"Event features ({len(event_feature_cols)}): {event_feature_cols}")
 
     mae_passive, rows_passive = _train_single_model(
@@ -181,6 +170,7 @@ def main() -> None:
             event_feature_cols,
             EVENT_MODEL_NAME,
             args.output_model_dir,
+            use_zscores=False,
         )
     else:
         print("\nNo event features found - skipping event model.")

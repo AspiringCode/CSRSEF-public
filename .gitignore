@@ -6,3 +6,5 @@ all_code.txt
 testdata/logs
 testdata/raw
 output
+train.md
+models
