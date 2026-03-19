@@ -29,7 +29,7 @@ from analysis.models.passive_tcn import PassiveTCN
 from analysis.scripts.passive_data_utils import (
     METADATA_COLS,
     aggregate_event_features as _aggregate_event_features,
-    build_shared_core_feature_list,
+    build_shared_core_feature_list_with_diagnostics,
     build_tcn_session_records,
     select_event_features,
 )
@@ -624,12 +624,25 @@ def load_training_data(data_dir: str, labels_path: str) -> Tuple[List[dict], Lis
     if missing:
         raise ValueError(f"Labels CSV missing columns: {missing}")
 
-    passive_feature_cols = build_shared_core_feature_list(labels, data_dir)
+    passive_feature_cols, diagnostics = build_shared_core_feature_list_with_diagnostics(labels, data_dir)
+    diag_path = os.path.join(data_dir, "_tcn_shared_core_debug.json")
+    with open(diag_path, "w", encoding="utf-8") as handle:
+        json.dump(diagnostics, handle, indent=2)
+    print(f"Saved shared-core diagnostics to {diag_path}")
+    print(
+        "Shared-core scan:",
+        f"{len(diagnostics['full_session_ids'])} full,",
+        f"{len(diagnostics['lightweight_session_ids'])} lightweight,",
+        f"{len(diagnostics['excluded_session_ids'])} excluded",
+    )
     if not passive_feature_cols:
-        raise ValueError("No shared passive feature core found across available sessions")
+        raise ValueError(
+            "No shared passive feature core found across available sessions. "
+            f"See {diag_path} for scanned sessions and feature intersections."
+        )
     records, event_df = build_tcn_session_records(labels, data_dir, passive_feature_cols)
     if not records:
-        raise ValueError("No valid sessions found in data_dir")
+        raise ValueError(f"No valid sessions found in data_dir. See {diag_path} for scan details.")
     print(f"Loaded {len(records)} session-label pairs from {len(labels)} labels")
     return records, passive_feature_cols, event_df
 

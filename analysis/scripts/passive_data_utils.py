@@ -167,37 +167,60 @@ def select_event_features(all_cols: list, merged_df: pd.DataFrame) -> List[str]:
 
 
 def build_shared_core_feature_list(labels: pd.DataFrame, data_dir: str) -> List[str]:
+    shared, _ = build_shared_core_feature_list_with_diagnostics(labels, data_dir)
+    return shared
+
+
+def build_shared_core_feature_list_with_diagnostics(labels: pd.DataFrame, data_dir: str) -> Tuple[List[str], dict]:
     full_sets: list[set[str]] = []
     light_sets: list[set[str]] = []
+    diagnostics = {
+        "full_session_ids": [],
+        "lightweight_session_ids": [],
+        "excluded_session_ids": [],
+        "full_feature_intersection_count": 0,
+        "lightweight_feature_intersection_count": 0,
+        "shared_feature_count": 0,
+    }
 
     for row in labels.to_dict("records"):
         session_dir = os.path.join(data_dir, row["session_id"])
         context_df, _ = load_context_df(session_dir)
         if context_df.empty:
+            diagnostics["excluded_session_ids"].append(row["session_id"])
             continue
         context_df = sort_context_df(context_df)
         feature_set = set(select_passive_feature_cols(context_df))
         family = classify_context_family(context_df)
         if family == "full":
             full_sets.append(feature_set)
+            diagnostics["full_session_ids"].append(row["session_id"])
         else:
             light_sets.append(feature_set)
+            diagnostics["lightweight_session_ids"].append(row["session_id"])
 
     if not full_sets and not light_sets:
-        return []
+        return [], diagnostics
 
     family_intersections: list[set[str]] = []
     if full_sets:
-        family_intersections.append(set.intersection(*full_sets))
+        full_intersection = set.intersection(*full_sets)
+        diagnostics["full_feature_intersection_count"] = len(full_intersection)
+        family_intersections.append(full_intersection)
     if light_sets:
-        family_intersections.append(set.intersection(*light_sets))
+        light_intersection = set.intersection(*light_sets)
+        diagnostics["lightweight_feature_intersection_count"] = len(light_intersection)
+        family_intersections.append(light_intersection)
 
     if len(family_intersections) == 1:
         shared = family_intersections[0]
     else:
         shared = set.intersection(*family_intersections)
 
-    return sorted(shared)
+    shared_sorted = sorted(shared)
+    diagnostics["shared_feature_count"] = len(shared_sorted)
+    diagnostics["shared_features"] = shared_sorted
+    return shared_sorted, diagnostics
 
 
 def build_tcn_session_records(labels: pd.DataFrame, data_dir: str, feature_cols: List[str]) -> Tuple[List[dict], pd.DataFrame]:
