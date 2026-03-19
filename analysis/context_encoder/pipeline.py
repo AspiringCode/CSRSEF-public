@@ -34,7 +34,9 @@ class ContextPipeline:
         
         # Load Models
         self.vision_model = VisionModel(self.config.clip_model_name, device=self.device)
-        self.audio_model = AudioModel(self.config.clap_model_name, device=self.device)
+        # Removed because microphone features don't work too well.
+        # self.audio_model = AudioModel(self.config.clap_model_name, device=self.device)
+        self.audio_model = None
         
         # Random projection matrix for 256 dim embedding (fixed seed)
         np.random.seed(self.config.seed)
@@ -44,15 +46,16 @@ class ContextPipeline:
         print(f"Processing session: {session_dir}")
         io = IOHandler(session_dir)
         
-        # 1. Ensure Audio
-        audio_path = io.ensure_audio()
-        if not audio_path:
-            print("WARNING: No audio found or extraction failed.")
-        
-        # 2. Load Data
-        print("Loading audio...")
-        y, sr = librosa.load(audio_path, sr=self.config.sample_rate) if audio_path else (np.zeros(0), self.config.sample_rate)
-        duration_s = librosa.get_duration(y=y, sr=sr) if len(y) > 0 else io.get_video_duration()
+        # Removed because microphone features don't work too well.
+        # audio_path = io.ensure_audio()
+        # if not audio_path:
+        #     print("WARNING: No audio found or extraction failed.")
+
+        # Removed because microphone features don't work too well.
+        # y, sr = librosa.load(audio_path, sr=self.config.sample_rate) if audio_path else (np.zeros(0), self.config.sample_rate)
+        sr = self.config.sample_rate
+        y = np.zeros(0, dtype=np.float32)
+        duration_s = io.get_video_duration()
         
         print("Loading IMU...")
         imu_df = io.load_imu()
@@ -78,26 +81,26 @@ class ContextPipeline:
             t_start = i * hop_len
             t_end = t_start + win_len
             
-            # --- Audio Processing ---
-            audio_start_sample = int(t_start * sr)
-            audio_end_sample = int(t_end * sr)
-            audio_chunk = y[audio_start_sample:audio_end_sample] if len(y) > 0 else np.zeros(int(win_len * sr))
-            
-            # Features
-            audio_feats = compute_audio_features(audio_chunk, sr)
-            speech_frac = compute_vad_frac(audio_chunk, sr, energy_thresh=self.config.vad_energy_threshold)
-            
-            # Noise Bucket (10s)
-            rms_db = audio_feats['rms_db']
-            if rms_db < self.config.noise_thresholds_db[0]:
-                noise_bucket = "quiet"
-            elif rms_db < self.config.noise_thresholds_db[1]:
-                noise_bucket = "moderate"
-            else:
-                noise_bucket = "loud"
-            
-            # Audio Embedding & Indoor Prob
-            aud_pred = self.audio_model.predict(audio_chunk, sr)
+            # Removed because microphone features don't work too well.
+            # audio_start_sample = int(t_start * sr)
+            # audio_end_sample = int(t_end * sr)
+            # audio_chunk = y[audio_start_sample:audio_end_sample] if len(y) > 0 else np.zeros(int(win_len * sr))
+            # audio_feats = compute_audio_features(audio_chunk, sr)
+            # speech_frac = compute_vad_frac(audio_chunk, sr, energy_thresh=self.config.vad_energy_threshold)
+            # rms_db = audio_feats['rms_db']
+            # if rms_db < self.config.noise_thresholds_db[0]:
+            #     noise_bucket = "quiet"
+            # elif rms_db < self.config.noise_thresholds_db[1]:
+            #     noise_bucket = "moderate"
+            # else:
+            #     noise_bucket = "loud"
+            # aud_pred = self.audio_model.predict(audio_chunk, sr)
+            audio_chunk = None
+            audio_feats = {"rms_db": 0.0, "spectral_flatness": 0.0, "spectral_entropy": 0.0}
+            speech_frac = 0.0
+            rms_db = 0.0
+            noise_bucket = "quiet"
+            aud_pred = {"p_indoor_aud": 0.5, "embedding": np.zeros(512), "confidence": 0.0}
             
             # --- Vision Processing ---
             # Sample middle frame
@@ -137,21 +140,24 @@ class ContextPipeline:
                 
             # --- Quality Gating ---
             q_flags = compute_quality_flags(
-                audio_chunk=audio_chunk,
+                # Removed because microphone features don't work too well.
+                # audio_chunk=audio_chunk,
+                audio_chunk=None,
                 frame=frame,
                 imu_chunk=imu_chunk if not imu_df.empty else None,
                 physio_chunk=None,
                 context_entropy=0.0,
             )
 
-            # --- Social Context ---
-            spectral_flat = audio_feats.get('spectral_flatness', 0.5)
-            if speech_frac > 0.35 and spectral_flat < 0.3:
-                social_label = "with_others"
-            elif speech_frac < 0.05:
-                social_label = "alone"
-            else:
-                social_label = "unknown"
+            # Removed because microphone features don't work too well.
+            # spectral_flat = audio_feats.get('spectral_flatness', 0.5)
+            # if speech_frac > 0.35 and spectral_flat < 0.3:
+            #     social_label = "with_others"
+            # elif speech_frac < 0.05:
+            #     social_label = "alone"
+            # else:
+            #     social_label = "unknown"
+            social_label = "unknown"
 
             # Activity Bucket & Locomotion
             acc_var = imu_feats['acc_mag_var']
@@ -172,33 +178,33 @@ class ContextPipeline:
 
             # --- Fusion ---
             p_indoor_vis = vis_pred['p_indoor']
-            p_indoor_aud = aud_pred['p_indoor_aud']
-            
             vis_conf = vis_pred['confidence']
-            aud_conf = aud_pred['confidence']
-            tau = self.config.confidence_tau
-            
-            # Basic Fusion Logic
-            if vis_conf < tau and aud_conf > tau:
-                p_indoor = p_indoor_aud
-            elif aud_conf < tau and vis_conf > tau:
-                p_indoor = p_indoor_vis
-            elif vis_conf < tau and aud_conf < tau:
-                p_indoor = 0.5 * (p_indoor_vis + p_indoor_aud)
-            else:
-                alpha = self.config.fusion_alpha
-                p_indoor = alpha * p_indoor_vis + (1 - alpha) * p_indoor_aud
-            
+
+            # Removed because microphone features don't work too well.
+            # p_indoor_aud = aud_pred['p_indoor_aud']
+            # aud_conf = aud_pred['confidence']
+            # tau = self.config.confidence_tau
+            # if vis_conf < tau and aud_conf > tau:
+            #     p_indoor = p_indoor_aud
+            # elif aud_conf < tau and vis_conf > tau:
+            #     p_indoor = p_indoor_vis
+            # elif vis_conf < tau and aud_conf < tau:
+            #     p_indoor = 0.5 * (p_indoor_vis + p_indoor_aud)
+            # else:
+            #     alpha = self.config.fusion_alpha
+            #     p_indoor = alpha * p_indoor_vis + (1 - alpha) * p_indoor_aud
+            p_indoor = p_indoor_vis
+
             env_label = "indoor" if p_indoor >= 0.5 else "outdoor"
-            # Low confidence override (unknown)
-            # If both models low confidence or p_indoor near 0.5
-            overall_conf = max(vis_conf, aud_conf)
+            overall_conf = vis_conf
             if overall_conf < 0.45 or abs(p_indoor - 0.5) < 0.1:
                 env_label = "unknown"
 
             # --- Embedding Construction ---
             vis_emb = vis_pred['embedding']
-            aud_emb = aud_pred['embedding']
+            # Removed because microphone features don't work too well.
+            # aud_emb = aud_pred['embedding']
+            aud_emb = np.zeros(512)
             if vis_emb.shape[0] != 512: vis_emb = np.resize(vis_emb, 512)
             if aud_emb.shape[0] != 512: aud_emb = np.resize(aud_emb, 512)
             

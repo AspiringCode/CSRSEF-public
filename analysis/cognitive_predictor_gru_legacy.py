@@ -82,28 +82,34 @@ class HeuristicPredictor:
         fired = []
 
         loco = features.get("locomotion_conf", 0.0)
-        speech = features.get("mean_p_speech", 0.0)
-        if loco > 0.3 and speech > 0.35:
-            score -= 3.0
-            fired.append("H1: Dual-task (walking+speaking)")
+        # Removed because microphone features don't work too well.
+        # speech = features.get("mean_p_speech", 0.0)
+        speech = 0.0
+        # Removed because microphone features don't work too well.
+        # if loco > 0.3 and speech > 0.35:
+        #     score -= 3.0
+        #     fired.append("H1: Dual-task (walking+speaking)")
 
         gait_var = features.get("gait_stability_var", 0.0)
-        if loco > 0.3 and speech > 0.35 and gait_var > 0.5:
-            score -= 5.0
-            fired.append("H2: Gait instability under dual-task load")
+        # Removed because microphone features don't work too well.
+        # if loco > 0.3 and speech > 0.35 and gait_var > 0.5:
+        #     score -= 5.0
+        #     fired.append("H2: Gait instability under dual-task load")
 
         is_prompted = features.get("is_prompted_task", False)
-        if is_prompted:
-            ss_ratio = features.get("speech_silence_ratio", 1.0)
-            if ss_ratio < 0.15:
-                score -= 4.0
-                fired.append("H3: Low verbal output during prompted task")
+        # Removed because microphone features don't work too well.
+        # if is_prompted:
+        #     ss_ratio = features.get("speech_silence_ratio", 1.0)
+        #     if ss_ratio < 0.15:
+        #         score -= 4.0
+        #         fired.append("H3: Low verbal output during prompted task")
 
         env_entropy = features.get("env_entropy", 0.0)
         act_entropy = features.get("act_entropy", 0.0)
         quality_issues = sum(
             [
-                features.get("audio_clipped", False),
+                # Removed because microphone features don't work too well.
+                # features.get("audio_clipped", False),
                 features.get("camera_blocked", False),
                 features.get("imu_dropout", False),
                 features.get("physio_artifact", False),
@@ -131,11 +137,14 @@ class HeuristicPredictor:
             confidence *= 0.85
             fired.append(f"H6: Blink rate extreme ({blink:.0f}/min) -> reduced confidence")
 
-        noise_loud_pct = features.get("noise_loud_pct", 0.0)
+        # Removed because microphone features don't work too well.
+        # noise_loud_pct = features.get("noise_loud_pct", 0.0)
+        noise_loud_pct = 0.0
         mean_p_indoor = features.get("mean_p_indoor", 0.5)
-        if noise_loud_pct > 0.5 and mean_p_indoor < 0.3 and loco > 0.3:
-            score -= 1.5
-            fired.append("H7: Noisy outdoor locomotion -> mild load increase")
+        # Removed because microphone features don't work too well.
+        # if noise_loud_pct > 0.5 and mean_p_indoor < 0.3 and loco > 0.3:
+        #     score -= 1.5
+        #     fired.append("H7: Noisy outdoor locomotion -> mild load increase")
 
         score = max(self.MIN_SCORE, min(self.MAX_SCORE, score))
         confidence = max(0.1, min(1.0, confidence))
@@ -149,7 +158,9 @@ class HeuristicPredictor:
             confidence=round(confidence, 3),
             heuristics_fired=fired,
             quality_flags={
-                "audio_clipped": features.get("audio_clipped", False),
+                # Removed because microphone features don't work too well.
+                # "audio_clipped": features.get("audio_clipped", False),
+                "audio_clipped": False,
                 "camera_blocked": features.get("camera_blocked", False),
                 "imu_dropout": features.get("imu_dropout", False),
                 "physio_artifact": features.get("physio_artifact", False),
