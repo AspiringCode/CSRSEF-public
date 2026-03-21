@@ -38,13 +38,15 @@ class ContextPipeline:
         # self.audio_model = AudioModel(self.config.clap_model_name, device=self.device)
         self.audio_model = None
         
-        # Random projection matrix for 256 dim embedding (fixed seed)
+        # Random projection matrix for a compact vision-only embedding summary (fixed seed).
         np.random.seed(self.config.seed)
-        self.proj_matrix = np.random.randn(1024, 256) / np.sqrt(256)
+        self.proj_matrix = np.random.randn(512, 256) / np.sqrt(256)
 
     def process_session(self, session_dir: str):
         print(f"Processing session: {session_dir}")
         io = IOHandler(session_dir)
+        if not io.video_path:
+            print(f"WARNING: No decodable video found. Validation info: {io.video_validation_info}")
         
         # Removed because microphone features don't work too well.
         # audio_path = io.ensure_audio()
@@ -202,14 +204,10 @@ class ContextPipeline:
 
             # --- Embedding Construction ---
             vis_emb = vis_pred['embedding']
-            # Removed because microphone features don't work too well.
-            # aud_emb = aud_pred['embedding']
-            aud_emb = np.zeros(512)
             if vis_emb.shape[0] != 512: vis_emb = np.resize(vis_emb, 512)
-            if aud_emb.shape[0] != 512: aud_emb = np.resize(aud_emb, 512)
-            
-            combined_emb = np.concatenate([aud_emb, vis_emb])
-            e_ctx = combined_emb @ self.proj_matrix 
+            # Removed because microphone features don't work too well.
+            # The compact embedding summary is now derived from CLIP/vision only.
+            e_ctx = vis_emb @ self.proj_matrix
             
             # Store Subwindow Result
             row = {
@@ -218,6 +216,8 @@ class ContextPipeline:
                 "env_label": env_label,
                 "env_p_indoor": p_indoor,
                 "env_conf": overall_conf,
+                # Removed because microphone features don't work too well.
+                # These audio-derived placeholders are kept only for schema compatibility.
                 "speech_frac": speech_frac,
                 "noise_bucket": noise_bucket,
                 "noise_rms_db": rms_db,
@@ -231,14 +231,16 @@ class ContextPipeline:
                 "gsr_mean": float(physio_feats.get("gsr_mean", 0.0)),
                 "temp_mean": float(physio_feats.get("temp_mean", 0.0)),
                 "blink_rate": float(eye_feats.get("blink_rate", 0.0)),
-                "spectral_flatness": float(audio_feats.get("spectral_flatness", 0.5)),
+                # Removed because microphone features don't work too well.
+                "spectral_flatness": float(audio_feats.get("spectral_flatness", 0.0)),
                 "spectral_entropy": float(audio_feats.get("spectral_entropy", 0.0)),
                 "social_label": social_label,
                 "quality_audio_clipped": q_flags["audio_clipped"],
                 "quality_camera_blocked": q_flags["camera_blocked"],
                 "quality_imu_dropout": q_flags["imu_dropout"],
                 "quality_physio_artifact": q_flags["physio_artifact"],
-                "e_ctx": list(e_ctx)
+                "e_ctx": list(e_ctx),
+                "vision_embedding_summary": list(e_ctx),
             }
             sub_results.append(row)
             
@@ -368,8 +370,12 @@ def aggregate_context_from_subwindows(df_sub, output_dir: str, window_s: float, 
             env_conf = env_counts.max()
             env_entropy = scipy_entropy(env_counts.values)
             
-            # Noise
-            noise_counts = group['noise_bucket'].value_counts(normalize=True)
+            # Removed because microphone features don't work too well.
+            # Noise counts are kept as neutral placeholders for schema compatibility.
+            if 'noise_bucket' in group.columns:
+                noise_counts = group['noise_bucket'].value_counts(normalize=True)
+            else:
+                noise_counts = pd.Series({'quiet': 1.0})
             noise_mode = noise_counts.idxmax()
             
             # Activity
@@ -382,13 +388,16 @@ def aggregate_context_from_subwindows(df_sub, output_dir: str, window_s: float, 
             loco_mode = loco_counts.idxmax()
 
             # Social (Gap 2)
+            # Removed because microphone features don't work too well.
+            # Social inference is not treated as meaningful in the current vision-only path.
             social_counts = group['social_label'].value_counts(normalize=True) if 'social_label' in group.columns else pd.Series({'unknown': 1.0})
             social_mode = social_counts.idxmax()
             social_conf = social_counts.max()
             
             # 2. Continuous Averages
             mean_p_indoor = group['env_p_indoor'].mean()
-            mean_speech_frac = group['speech_frac'].mean()
+            # Removed because microphone features don't work too well.
+            mean_speech_frac = group['speech_frac'].mean() if 'speech_frac' in group.columns else 0.0
             mean_acc_var = group['act_var'].mean()
             
             # Physio Averages
@@ -425,6 +434,7 @@ def aggregate_context_from_subwindows(df_sub, output_dir: str, window_s: float, 
                 
                 # Averages
                 "mean_p_indoor": mean_p_indoor,
+                # Removed because microphone features don't work too well.
                 "mean_p_speech": mean_speech_frac, # Maps to 'mean_p_speech'
                 "mean_acc_var": mean_acc_var,
                 "mean_hr": mean_hr,
@@ -432,6 +442,7 @@ def aggregate_context_from_subwindows(df_sub, output_dir: str, window_s: float, 
                 "mean_blink_rate": mean_blink,
                 
                 # Distributions (Needed for legacy tag reconstruction)
+                # Removed because microphone features don't work too well.
                 "noise_quiet_pct": noise_counts.get("quiet", 0),
                 "noise_mod_pct": noise_counts.get("moderate", 0),
                 "noise_loud_pct": noise_counts.get("loud", 0),
@@ -440,10 +451,12 @@ def aggregate_context_from_subwindows(df_sub, output_dir: str, window_s: float, 
                 "act_active_pct": act_counts.get("active", 0),
                 
                 # Transitions
+                # Removed because microphone features don't work too well.
                 "noise_transitions": (group['noise_bucket'] != group['noise_bucket'].shift()).sum() - 1,
                 "activity_transitions": (group['activity_bucket'] != group['activity_bucket'].shift()).sum() - 1,
                 
-                "embedding_summary": json.dumps(list(mean_emb))
+                "embedding_summary": json.dumps(list(mean_emb)),
+                "vision_embedding_summary": json.dumps(list(mean_emb)),
             }
             rows.append(row)
 

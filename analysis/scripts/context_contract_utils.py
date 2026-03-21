@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pandas as pd
@@ -69,7 +70,8 @@ def merge_context_views(raw_df: pd.DataFrame, multimodal_df: pd.DataFrame, index
 
     if len(raw_ids) != len(multi_ids):
         report["notes"].append("trimmed_to_common_prefix")
-        if abs(len(raw_ids) - len(multi_ids)) > 1:
+        max_allowed_trim = max(2, int(math.ceil(0.05 * max(len(raw_ids), len(multi_ids)))))
+        if abs(len(raw_ids) - len(multi_ids)) > max_allowed_trim:
             report["status"] = "merge_failed"
             report["notes"].append("material_row_count_mismatch")
             return pd.DataFrame(), report

@@ -27,6 +27,30 @@ PASSIVE_WINDOW_S = 30.0
 LEGACY_WINDOW_S = 60.0
 
 
+def _clean_timestamp_series(series: pd.Series) -> pd.Series:
+    vals = pd.to_numeric(series, errors="coerce").dropna()
+    if vals.empty:
+        return vals
+
+    positive = vals[vals > 0]
+    if positive.empty:
+        return positive
+
+    # Keep rows close to the dominant timestamp magnitude so stray truncated
+    # values cannot create absurd session spans during window construction.
+    digit_counts = positive.astype("int64").astype(str).str.len()
+    target_digits = int(digit_counts.mode().iloc[0])
+    cleaned = positive[digit_counts == target_digits]
+    if cleaned.empty:
+        cleaned = positive
+
+    median_val = float(cleaned.median())
+    lower = median_val * 0.1
+    upper = median_val * 10.0
+    cleaned = cleaned[(cleaned >= lower) & (cleaned <= upper)]
+    return cleaned
+
+
 def _read_csv(path: str) -> pd.DataFrame:
     if path and os.path.exists(path) and os.path.getsize(path) > 0:
         try:
@@ -39,7 +63,9 @@ def _read_csv(path: str) -> pd.DataFrame:
 def _slice_window(df: pd.DataFrame, ts_col: str, start_ms: float, end_ms: float) -> pd.DataFrame:
     if df.empty or ts_col not in df.columns:
         return pd.DataFrame()
-    return df[(df[ts_col] >= start_ms) & (df[ts_col] < end_ms)].copy()
+    ts = pd.to_numeric(df[ts_col], errors="coerce")
+    mask = ts.notna() & (ts >= start_ms) & (ts < end_ms)
+    return df[mask].copy()
 
 
 def _session_bounds(sensor_frames: list) -> tuple:
@@ -48,7 +74,7 @@ def _session_bounds(sensor_frames: list) -> tuple:
     for df, ts_col in sensor_frames:
         if df.empty or ts_col not in df.columns:
             continue
-        vals = pd.to_numeric(df[ts_col], errors="coerce").dropna()
+        vals = _clean_timestamp_series(df[ts_col])
         if vals.empty:
             continue
         starts.append(float(vals.min()))
