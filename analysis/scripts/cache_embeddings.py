@@ -1,6 +1,9 @@
+﻿"""
+File: cache_embeddings.py
+Last edited: 2026-03-26
+Description: Script to cache embeddings (Vision, Audio, IMU)
 """
-Script to cache embeddings (Vision, Audio, IMU)
-"""
+
 import os
 import argparse
 import numpy as np
@@ -102,3 +105,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     
     cache_session(args.session_dir, args.output_dir, args.device)
+

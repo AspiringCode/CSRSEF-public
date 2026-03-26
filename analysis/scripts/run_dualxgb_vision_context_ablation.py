@@ -1,5 +1,7 @@
-"""
-Run an isolated dual-XGBoost ablation for the post-audio-disable vision context.
+﻿"""
+File: run_dualxgb_vision_context_ablation.py
+Last edited: 2026-03-26
+Description: Run an isolated dual-XGBoost ablation for the post-audio-disable vision context
 """
 
 from __future__ import annotations
@@ -505,3 +507,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

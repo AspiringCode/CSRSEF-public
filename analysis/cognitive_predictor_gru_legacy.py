@@ -1,17 +1,7 @@
-"""
-cognitive_predictor.py. Last edited: 2026-03-11
-Two-model cognitive prediction: GRU-passive sequences + XGBoost-event aggregates + heuristic confidence.
-
-Architecture:
-  1. HeuristicPredictor: literature-derived rules (H1-H7), works without training
-  2. PassivePredictor: GRU on ordered passive context windows
-  3. EventXGBPredictor: XGBoost on session-level cue-response aggregates
-  4. StackedPredictor: alpha * passive + (1 - alpha) * event, heuristics as confidence modifier only
-
-Target: ExpressO MoCA score (0-100)
-  - 70+ = Normal
-  - 40-69 = MCI range
-  - <40 = Concern
+﻿"""
+File: cognitive_predictor_gru_legacy.py
+Last edited: 2026-03-26
+Description: cognitive_predictor.py. . Architecture: 1. HeuristicPredictor: literature-derived rules (H1-H7), works without training 2. PassivePredictor: GRU on ordered passive context windows 3. EventXGBPredictor: XGBoost on session-level cue-response aggregates 4. StackedPredictor: alpha * passive + (1 - alpha) * event, heuristics as confidence modifier only Target: ExpressO MoCA score (0-100) - 70+ = Normal - 40-69 = MCI range - <40 = Concern
 """
 
 import os
@@ -469,3 +459,4 @@ class StackedPredictor:
                 + f" | ML models: passive={passive_ready}, event={event_ready}, alpha={self.alpha:.3f}"
             ),
         )
+

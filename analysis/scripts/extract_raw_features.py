@@ -1,17 +1,7 @@
-"""
-extract_raw_features.py. Last edited: 2026-03-11
-Direct feature extraction from raw sensor CSVs.
-
-Bypasses the full pipeline and produces ordered passive context windows:
-  - context_30s.csv (canonical passive-model input)
-  - context_60s.csv (backward-compatible aggregate)
-It also writes event_responses.csv for the session when cue logs exist.
-
-Usage:
-    python -m analysis.scripts.extract_raw_features \
-        --sessions_dir ./testdata/raw/sessions \
-        --output_dir ./output \
-        --labels_csv ./labels.csv
+﻿"""
+File: extract_raw_features.py
+Last edited: 2026-03-26
+Description: Extracts canonical raw passive context windows and cue-response features without using the full context pipeline.
 """
 
 import os
@@ -356,3 +346,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

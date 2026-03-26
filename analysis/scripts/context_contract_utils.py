@@ -1,3 +1,9 @@
+﻿"""
+File: context_contract_utils.py
+Last edited: 2026-03-26
+Description: Implements context contract utils functionality for the analysis package.
+"""
+
 from __future__ import annotations
 
 import json
@@ -146,3 +152,4 @@ def write_merged_full_context_views(
     }
     write_context_merge_report(out_dir, combined)
     return report_30s, report_60s
+

@@ -1,6 +1,7 @@
-"""
-event_detector.py. Last edited: 2026-02-28, Brief overview: Module to extract event-locked physiological and behavioral features.
-Summary: This file detects and extracts short-window features immediately around timestamped cues like lights and vibrations. It loads related physiological IMU data, gauges baseline behavior beforehand, and processes the HR, GSR, and gyro responses right after the cue, as well as tracking habituation slopes to test the participant's responsiveness across the session.
+﻿"""
+File: event_detector.py
+Last edited: 2026-03-26
+Description: event_detector.py. . Summary: This file detects and extracts short-window features immediately around timestamped cues like lights and vibrations. It loads related physiological IMU data, gauges baseline behavior beforehand, and processes the HR, GSR, and gyro responses right after the cue, as well as tracking habituation slopes to test the participant's responsiveness across the session
 """
 
 import os
@@ -9,7 +10,6 @@ import pandas as pd
 from typing import Optional, Tuple
 
 
-# ── Configuration ────────────────────────────────────────────────
 PRE_CUE_S = 5.0    # seconds before cue to establish baseline
 POST_CUE_S = 10.0  # seconds after cue to measure response
 MIN_SAMPLES = 5    # minimum data points in a window to compute stats
@@ -186,7 +186,6 @@ def compute_modality_features(event_df: pd.DataFrame) -> dict:
     # Per-modality aggregates
     modality_col = "modality"
     if modality_col not in event_df.columns:
-        # No modality info — treat all events as a single unknown group
         event_df = event_df.copy()
         event_df[modality_col] = "unknown"
 
@@ -211,7 +210,6 @@ def compute_modality_features(event_df: pd.DataFrame) -> dict:
         head = mod_df["head_response_deg_s"].dropna() if "head_response_deg_s" in mod_df.columns else pd.Series(dtype=float)
         features[f"{prefix}_mean_head_response"] = round(float(head.mean()), 4) if len(head) > 0 else None
 
-        # Habituation slope — linear regression of delta_gsr across sequential cues
         # Negative = normal habituation, zero/positive = impaired (Hultsch et al. 2002)
         gsr_sequence = gsr.values.tolist() if len(gsr) > 0 else []
         slope = _habituation_index(gsr_sequence)
@@ -221,7 +219,6 @@ def compute_modality_features(event_df: pd.DataFrame) -> dict:
         # Event count for this modality
         features[f"{prefix}_event_count"] = len(mod_df)
 
-    # ── Cross-modal features (future-proofing for vibration) ────────
     if "vibration" in modalities and "light" in modalities:
         light_slope = habituation_slopes.get("light")
         vibration_slope = habituation_slopes.get("vibration")
@@ -364,3 +361,4 @@ def process_cues(
     pd.DataFrame(rows).to_csv(out_path, index=False)
     print(f"Saved {out_path} ({len(rows)} events)")
     return out_path
+

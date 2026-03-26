@@ -1,6 +1,7 @@
-"""
-cognitive_predictor.py. Last edited: 2026-03-16
-Two-model cognitive prediction: TCN-passive sequences + XGBoost-event aggregates + heuristic confidence.
+﻿"""
+File: cognitive_predictor.py
+Last edited: 2026-03-26
+Description: Loads and applies the default stacked cognitive predictor at inference time.
 """
 
 from __future__ import annotations
@@ -206,3 +207,4 @@ class StackedPredictor:
                 + f" | ML models: passive_tcn={passive_ready}, event={event_ready}, alpha={self.alpha:.3f}"
             ),
         )
+

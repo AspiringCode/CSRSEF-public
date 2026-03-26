@@ -1,3 +1,9 @@
+﻿"""
+File: research_tables.py
+Last edited: 2026-03-26
+Description: Implements research tables functionality for the analysis package.
+"""
+
 import json
 import math
 import os
@@ -126,7 +132,6 @@ def build_b4_table(
     context_2s = _load_csv_if_exists(_first_existing(context_dir, ["context_2s.csv"]))
     context_60s = _load_csv_if_exists(_first_existing(context_dir, ["context_60s.csv"]))
 
-    # ── Session-level event features ─────────────────────────────
     event_responses = _load_csv_if_exists(_first_existing(context_dir, ["event_responses.csv"]))
     evt_features = compute_modality_features(event_responses)
 
@@ -348,3 +353,4 @@ def build_b4_c2_tables(
     )
     c2_path = build_c2_table(context_dir=context_dir, output_dir=output_dir)
     return b4_path, c2_path
+

@@ -1,8 +1,7 @@
-"""
-Run isolated passive-feature ablations for the dual-XGBoost stack.
-
-This keeps the main TCN and legacy GRU paths untouched and writes all outputs
-to a dedicated results directory.
+﻿"""
+File: run_dualxgb_multimodal_ablation.py
+Last edited: 2026-03-26
+Description: Run isolated passive-feature ablations for the dual-XGBoost stack. This keeps the main TCN and legacy GRU paths untouched and writes all outputs to a dedicated results directory
 """
 
 from __future__ import annotations
@@ -490,3 +489,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

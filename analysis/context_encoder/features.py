@@ -1,7 +1,9 @@
+﻿"""
+File: features.py
+Last edited: 2026-03-26
+Description: features.py. . Summary: This file extracts low-level features such as audio rms, vocal activity, IMU variances, and clipping quality metrics from 10-second data subwindows to help the context encoder classify the user's current environment and activity state
 """
-features.py. Last edited: 2026-02-28, Brief overview: Utility functions for computing signal features from raw sensor data.
-Summary: This file extracts low-level features—such as audio rms, vocal activity, IMU variances, and clipping quality metrics—from 10-second data subwindows to help the context encoder classify the user's current environment and activity state.
-"""
+
 import numpy as np
 import scipy.stats
 import librosa
@@ -153,3 +155,4 @@ def compute_imu_features(imu_chunk: object) -> dict:
         "head_jitter": head_jitter,
         "locomotion_conf": locomotion_conf
     }
+

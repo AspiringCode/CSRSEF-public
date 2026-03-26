@@ -1,5 +1,7 @@
-"""
-Shared passive-data helpers for TCN, legacy GRU, and alternate baselines.
+﻿"""
+File: passive_data_utils.py
+Last edited: 2026-03-26
+Description: Shared passive-data helpers for TCN, legacy GRU, and alternate baselines
 """
 
 from __future__ import annotations
@@ -336,3 +338,4 @@ def build_legacy_gru_session_records(labels: pd.DataFrame, data_dir: str) -> Tup
         )
 
     return records, passive_feature_cols, pd.DataFrame(event_rows)
+

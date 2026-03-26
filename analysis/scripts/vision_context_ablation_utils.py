@@ -1,5 +1,7 @@
-"""
-Helpers for the isolated dual-XGBoost vision-context ablation.
+﻿"""
+File: vision_context_ablation_utils.py
+Last edited: 2026-03-26
+Description: Helpers for the isolated dual-XGBoost vision-context ablation
 """
 
 from __future__ import annotations
@@ -344,3 +346,4 @@ def build_vision_feature_variants(passive_df: pd.DataFrame, base_feature_cols: l
             "group_note": "Keeps only the most clearly visual/contextual fields and the vision embedding dimensions.",
         },
     }
+

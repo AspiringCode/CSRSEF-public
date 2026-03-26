@@ -1,3 +1,9 @@
+﻿"""
+File: __main__.py
+Last edited: 2026-03-26
+Description: Command-line entry point for the context_encoder module.
+"""
+
 import argparse
 import sys
 from .pipeline import ContextPipeline
@@ -30,3 +36,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

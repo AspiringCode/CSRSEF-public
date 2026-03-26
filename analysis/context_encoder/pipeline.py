@@ -1,11 +1,9 @@
+﻿"""
+File: pipeline.py
+Last edited: 2026-03-26
+Description: Defines the main context extraction pipeline for synchronized video, sensor, and physiology features.
 """
-pipeline.py.
-Last edited: 2026-03-11
-Brief overview: Core pipeline for multimodal context feature extraction.
-Summary: This file defines the ContextPipeline, which orchestrates the loading, synchronized temporal slicing, 
-and inference of video, audio, IMU, and physiological data to produce aggregated environmental labels and 10-second
- and 30-second semantic embeddings for predicting cognitive scores while retaining a 60-second compatibility export.
-"""
+
 import os
 import json
 import torch
@@ -464,3 +462,4 @@ def aggregate_context_from_subwindows(df_sub, output_dir: str, window_s: float, 
         out_path = os.path.join(output_dir, out_name)
         df_out.to_csv(out_path, index=False)
         print(f"Saved {out_path} ({int(window_s)}s Agg)")
+

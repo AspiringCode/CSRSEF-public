@@ -1,7 +1,7 @@
-"""
-Run HeuristicPredictor (H1-H7) on all sessions from labels.csv.
-Reads the extracted context_60s.csv features and maps them to the
-feature names expected by HeuristicPredictor.
+﻿"""
+File: run_heuristics.py
+Last edited: 2026-03-26
+Description: Run HeuristicPredictor (H1-H7) on all sessions from labels.csv. Reads the extracted context_60s.csv features and maps them to the feature names expected by HeuristicPredictor
 """
 
 import os
@@ -24,13 +24,11 @@ def map_raw_to_heuristic_features(row: dict) -> dict:
     # H1/H2: locomotion_conf is already named correctly
     features["locomotion_conf"] = row.get("locomotion_conf", 0.0)
 
-    # H1: mean_p_speech — estimate from mic data
     features["mean_p_speech"] = row.get("est_speech_frac", 0.0)
 
     # H2: gait_stability_var is already named correctly
     features["gait_stability_var"] = row.get("gait_stability_var", 0.0)
 
-    # H3: prompted task — not applicable for passive collection
     features["is_prompted_task"] = False
 
     # H4: quality proxies
@@ -41,10 +39,8 @@ def map_raw_to_heuristic_features(row: dict) -> dict:
     features["imu_dropout"] = False
     features["physio_artifact"] = False
 
-    # H5: habituation_index — no light cue data available
     # (leave unset so it uses None default)
 
-    # H6: blink rate — no eye tracking data
     # Default 15.0 (normal) means it won't fire
     features["mean_blink_rate"] = 15.0  # No data, use normal default
 
@@ -76,7 +72,7 @@ def main():
 
         ctx_path = os.path.join(output_dir, sid, "context_60s.csv")
         if not os.path.exists(ctx_path):
-            print(f"[{sid}] SKIP — no context_60s.csv")
+            print(f"[{sid}] SKIP â€” no context_60s.csv")
             continue
 
         ctx_df = pd.read_csv(ctx_path)
@@ -106,3 +102,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

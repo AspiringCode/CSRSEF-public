@@ -1,20 +1,7 @@
-"""
-train_predictor_gru_legacy.py. Last edited: 2026-03-16
-Legacy two-model cognitive training: GRU-passive sequences + XGBoost-event aggregates.
-
-Trains:
-  1. PassiveGRU on ordered context_30s.csv sequences
-  2. Event XGBoost on session-level event aggregates
-Then computes the same inverse-MAE blend weight alpha used previously.
-
-Usage:
-    python -m analysis.scripts.train_predictor_gru_legacy \
-        --data_dir ./output \
-        --labels_csv ./labels.csv \
-        --output_model_dir ./models
-
-Labels CSV schema:
-    participant_id, session_id, date, expresso_score_0_100, test_index
+﻿"""
+File: train_predictor_gru_legacy.py
+Last edited: 2026-03-26
+Description: train_predictor_gru_legacy.py. . Trains: 1. PassiveGRU on ordered context_30s.csv sequences 2. Event XGBoost on session-level event aggregates Then computes the same inverse-MAE blend weight alpha used previously. Usage: python -m analysis.scripts.train_predictor_gru_legacy \ --data_dir ./output \ --labels_csv ./labels.csv \ --output_model_dir ./models Labels CSV schema: participant_id, session_id, date, expresso_score_0_100, test_index
 """
 
 import os
@@ -1041,3 +1028,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

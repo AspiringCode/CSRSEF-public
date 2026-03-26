@@ -1,15 +1,7 @@
-"""
-Legacy-style dual XGBoost cognitive training.
-
-This path keeps the current GRU + event-XGBoost stack untouched and trains a
-separate passive-XGBoost + event-XGBoost stack from the same extracted session
-outputs. Artifact names are suffixed with `dualxgb` to avoid collisions.
-
-Usage:
-    python -m analysis.scripts.train_predictor_dual_xgb \
-        --data_dir ./output \
-        --labels_csv ./labels.csv \
-        --output_model_dir ./models
+﻿"""
+File: train_predictor_dual_xgb.py
+Last edited: 2026-03-26
+Description: Legacy-style dual XGBoost cognitive training. This path keeps the current GRU + event-XGBoost stack untouched and trains a separate passive-XGBoost + event-XGBoost stack from the same extracted session outputs. Artifact names are suffixed with `dualxgb` to avoid collisions. Usage: python -m analysis.scripts.train_predictor_dual_xgb \ --data_dir ./output \ --labels_csv ./labels.csv \ --output_model_dir ./models
 """
 
 import os
@@ -195,3 +187,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

@@ -1,5 +1,7 @@
-"""
-Utilities for isolated dual-XGBoost passive multimodal ablations.
+﻿"""
+File: dualxgb_ablation_utils.py
+Last edited: 2026-03-26
+Description: Utilities for isolated dual-XGBoost passive multimodal ablations
 """
 
 from __future__ import annotations
@@ -504,3 +506,4 @@ def summarize_fold_combined(predictions_df: pd.DataFrame) -> pd.DataFrame:
         combined_mae=("combined_error", "mean"),
     )
     return grouped.sort_values(["fold", "participant_id"]).reset_index(drop=True)
+

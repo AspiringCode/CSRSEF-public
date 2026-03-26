@@ -1,3 +1,9 @@
+﻿"""
+File: models.py
+Last edited: 2026-03-26
+Description: Implements models functionality for the analysis package.
+"""
+
 import os
 
 import torch
@@ -128,3 +134,4 @@ class AudioModel:
             "embedding": audio_feats.cpu().numpy().flatten(),
             "confidence": confidence
         }
+

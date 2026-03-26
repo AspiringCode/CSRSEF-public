@@ -1,8 +1,7 @@
-"""
-Alternative cognitive predictor using passive XGBoost + event XGBoost.
-
-This is intentionally separate from `analysis.cognitive_predictor` so the
-current GRU + XGBoost hybrid remains the default path.
+﻿"""
+File: cognitive_predictor_dual_xgb.py
+Last edited: 2026-03-26
+Description: Alternative cognitive predictor using passive XGBoost + event XGBoost. This is intentionally separate from `analysis.cognitive_predictor` so the current GRU + XGBoost hybrid remains the default path
 """
 
 import os
@@ -155,3 +154,4 @@ class StackedPredictorDualXGB:
                 + f" | ML models: passive_xgb={passive_ready}, event_xgb={event_ready}, alpha={self.alpha:.3f}"
             ),
         )
+

@@ -1,3 +1,9 @@
+﻿"""
+File: config.py
+Last edited: 2026-03-26
+Description: Implements config functionality for the analysis package.
+"""
+
 from dataclasses import dataclass
 
 @dataclass
@@ -29,3 +35,4 @@ class ContextConfig:
     seed: int = 42
 
 DEFAULT_CONFIG = ContextConfig()
+

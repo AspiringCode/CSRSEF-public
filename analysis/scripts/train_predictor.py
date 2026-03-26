@@ -1,13 +1,7 @@
-"""
-train_predictor.py. Last edited: 2026-03-16
-Two-model cognitive training: TCN-passive sequences + XGBoost-event aggregates.
-
-Trains:
-  1. PassiveTCN on ordered context_30s/context_60s sequences using a
-     shared passive feature core across full and lightweight contexts.
-  2. Event XGBoost on raw session-level cue-response aggregates.
-
-Then computes the same inverse-MAE blend weight alpha used previously.
+﻿"""
+File: train_predictor.py
+Last edited: 2026-03-26
+Description: train_predictor.py. . Trains: 1. PassiveTCN on ordered context_30s/context_60s sequences using a shared passive feature core across full and lightweight contexts. 2. Event XGBoost on raw session-level cue-response aggregates. Then computes the same inverse-MAE blend weight alpha used previously
 """
 
 from __future__ import annotations
@@ -693,3 +687,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

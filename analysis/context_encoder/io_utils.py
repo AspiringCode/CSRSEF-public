@@ -1,3 +1,9 @@
+﻿"""
+File: io_utils.py
+Last edited: 2026-03-26
+Description: Implements io utils functionality for the analysis package.
+"""
+
 import os
 import subprocess
 import glob
@@ -368,3 +374,4 @@ class VideoReader:
     def close(self):
         if self.cap.isOpened():
             self.cap.release()
+
